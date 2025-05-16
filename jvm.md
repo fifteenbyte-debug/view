@@ -817,7 +817,7 @@
 
 ### jstat
 > 查看jvm统计信息。他可以显示本地或者远程虚拟机进程中的类加载、垃圾收集、jit编译等运行数据。我一般用它来查看垃圾回收的情况和内存泄漏的情况
->- jstat -<option> \[-t] \[-h\[lines\] <vmid> \[<interval>\] \[<count\]
+>- jstat -\<option\> \[-t\] \[-h\[lines\] \<vmid\> \[\<interval\>\] \[<count\]
 >- -t 可以在输出信息前加上一个Timestamp列，展示程序的运行时间
 >- -h 可以在周期性数据输出时，输出多少行数据后输出一个表头信息
 >- jstat -class pid 查看类加载、卸载情况
