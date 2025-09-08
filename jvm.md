@@ -114,7 +114,7 @@
 >3. 应用程序中的类加载器默认是系统类加载器。
 
 ## classpath的作用
-classpath是jar 包的搜索路径，告诉应用程序去哪里寻找 class。默认为当前目录。在实际的应用时，一般不需要设置 classpath
+classpath是jar 包的搜索路径，告诉jvm去哪儿找 class文件。默认为当前目录。在实际的应用时，一般不需要设置 classpath
 
 ### Class.forName和ClassLoader.loadClass的区别
 >1. Class.forName():是一个静态方法,最常用的是Class.forName(String className);根据传入的类的全限定名返回一个Class对象。该方法在将Class 文件加载到内存的同时,会执行类的初始化。
