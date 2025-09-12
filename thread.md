@@ -128,11 +128,9 @@ Thread.yield() 是一种提示调度器让当前线程让出CPU机会的方法�
 
 ## 什么是LockSupport
 >1. LockSupport 是一个控制线程阻塞和唤醒的底层工具类。它是通过Unsafe类调用的native代码实现的。LockSupport不需要获取锁，可以用来替代wait和notify方法。是AQS的实现就用到了它，
->2. LockSupport提供park()和unpark()方法来阻塞和唤醒线程，LockSupport和每个使用它的线程都有一个许可证（Permit）关联，许可证最多只有一个，重复调用unpark也不会积累凭证。拥有凭证的话，就不会阻塞线程。
->3. park方法的作用是阻塞当前或者传入的具体线程。许可证默认没有不能放行，所以一开始调用park()方法当前线程会阻塞，直到别的线程给当前线程发放permit，park方法才会被唤醒。
->4. unpark方法的作用是唤醒处于阻塞状态的指定线程。调用unpack方法后，会给线程发放许可证，会自动唤醒park线程
->5. LockSupport可以先 unpark() 再 park()，不像同步锁中要求wait必须再notify前面
->6. park() 可能会被中断，建议配合中断判断使用
+>2. park方法的作用是阻塞当前或者传入的具体线程。许可证默认没有不能放行，所以一开始调用park()方法当前线程会阻塞，直到别的线程给当前线程发放permit，park方法才会被唤醒。
+>3. unpark方法的作用是唤醒处于阻塞状态的指定线程。调用unpack方法后，会给线程发放许可证，会自动唤醒park线程。许可证最多只有一个，重复调用unpark也不会积累更多的凭证。拥有凭证的话，就不会阻塞线程。
+>4. LockSupport可以先 unpark() 再 park()，不像同步锁中要求wait必须再notify前面。
 
 ## 为什么LockSupport可以突破wait/notify的原有调用顺序
 > 因为unpark获得了一个凭证，之后再调用park方法，就可以名正言顺的凭证消费，故不会阻塞，先发放了凭证后续可以畅通无阻。
