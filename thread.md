@@ -261,11 +261,10 @@ Java 引入 happens-before，是为了解决多线程环境下由于指令重排
 ## ---------------------------------ThreadLocal-----------------
 --
 ## 说一下ThreadLocal吧
->1. ThreadLocal是给每个线程提供一个变量副本，确保多个线程访问同一个变量的时候线程隔离，不会发生竞争。
->2. 它的核心原理是：每个线程内部都维护一个 ThreadLocalMap，这个 Map 的 key 是 ThreadLocal 对象的弱引用，value是当前线程为这个变量存储的值，value是强引用。因为每个线程只访问自己的 ThreadLocalMap，所以是线程安全的，不需要加锁。
->3. 一般应用场景：用来传递用户信息上下文、保存非线程安全的SimpleDateFormat、数据库在进行事务的时候用来保存数据库连接、调用链中的TraceId
->4. 风险：因为ThreadLocalMap 的 key 是弱引用，如果 ThreadLocal被GC回收了，而线程本身还存活，比如线程池中线程复用，就可能导致 value 永远无法被回收，造成内存泄漏。所以推荐用完后调用 .remove() 方法，手动清理。
->5. 扩展：用来传递用户信息上下文在出现异步的情况，比如说在方法内部进行了异步操作，比如通过new Thread或者线程池方式。那么这个上下文是传递不下去的。通过new Thread的方式可以通过InheritThread来解决，线程池的话可以采用阿里的TTL。
+>1. 它的核心原理是：每个线程内部都维护一个 ThreadLocalMap，这个 Map 的 key 是 ThreadLocal 对象的弱引用，value是当前线程为这个变量存储的值，value是强引用。因为每个线程只访问自己的 ThreadLocalMap，所以是线程安全的。
+>2. 一般应用场景：用来传递用户信息上下文、保存非线程安全的SimpleDateFormat、数据库在进行事务的时候用来保存数据库连接、调用链中的TraceId
+>3. 风险：因为ThreadLocalMap 的 key 是弱引用，如果 ThreadLocal被GC回收了，而线程本身还存活，比如线程池中线程复用，就可能导致 value 永远无法被回收，造成内存泄漏。所以推荐用完后调用 .remove() 方法，手动清理。
+>4. 扩展：用来传递用户信息上下文在出现异步的情况，比如通过new Thread或者线程池方式。那么这个上下文是传递不下去的。通过new Thread的方式可以通过InheritThreadLocal来解决，线程池的话可以采用阿里的TTL。
 
 ## ThreadLocal的key为什么要设计成弱引用
 > 我理解ThreadLocal设计成弱引用其实是一种防御式的设计，是对用户忘记调用remove的情况的进行兜底。一般情况下框架都是采用的线程池，那么Thread的生命周期一般都比较长。如果key设计成强引用，如果没有手动调用remove方法的话，ThreadLocal对象就算不再使用了也不会被回收掉。
@@ -278,15 +277,10 @@ Java 引入 happens-before，是为了解决多线程环境下由于指令重排
 >2. 所以不调用remove也不一定会导致内存泄漏，但是系统也不保证一定会清理。而且就算清理，也是有延迟的。所以最好手动调用remove方法来保证一定会被清理掉。
 
 ## ThreadLocal 会影响 GC Root 吗？
->ThreadLocal 本身不是 GC Root，但它挂载在线程对象上，而线程是 GC Root，因此只要线程未销毁，ThreadLocalMap 中的 value 就是可达对象，可能导致内存泄漏，尤其在线程池中。必须通过 remove() 主动清理，避免 value 被长时间引用。
+>ThreadLocal 本身不是 GC Root，但它挂载在线程对象上，而线程是 GC Root，因此只要线程未销毁，ThreadLocalMap 中的 value 就是可达对象，可能导致内存泄漏。
 
 ## ThreadLocal中ThreadLocalMap的数据结构和关系
-> 首先是每个Thread对象中都有一个ThreadLocalMap，它是通过开放地址法实现的哈希表结构。ThreadLocalMap的每个Entry都使用弱引用持有 ThreadLocal 作为 key，防止 key 无法被 GC。
-
-## ThreadLocal内存泄漏问题讲一下
->ThreadLocal 的内存泄漏问题，主要和它内部使用的 ThreadLocalMap 的实现方式有关。每个线程对象（Thread）中都维护着一个 ThreadLocalMap，用于存储该线程下的 ThreadLocal 变量。这个 ThreadLocalMap 的 key 是一个对 ThreadLocal 实例的弱引用，value 是我们实际存储的对象。
->如果一个 ThreadLocal 实例没有强引用指向它，那么在某次 GC 时，它的弱引用 key 会被回收，此时这个 Entry 的 key 就变成了 null，但它的 value 仍然是强引用 —— 因为它被当前线程持有，只要线程不销毁，这个 value 就无法回收，从而造成内存泄漏。
->这个问题在线程池环境下特别严重，因为线程长时间不销毁，value 就会一直泄漏在内存中。为了避免这种问题，需要在ThreadLocal使用完以后，显示调用remove方法清楚对应的变量。
+> 首先是每个Thread对象中都有一个ThreadLocalMap，它是通过开放地址法实现的哈希表结构。ThreadLocalMap的每个Entry都使用弱引用的ThreadLocal 作为 key，防止 key 无法被 GC。
 
 ## ThreadLocal为什么不使用HashMap代替ThreadLocalMap
 > 因为 HashMap 不支持弱引用 key，也没有自动清理机制，无法避免内存泄漏。ThreadLocalMap 是专门为 ThreadLocal 定制的内部结构，支持弱引用 key、冲突链清理、开放地址法等机制，能更好地实现线程隔离和内存安全。
@@ -295,10 +289,10 @@ Java 引入 happens-before，是为了解决多线程环境下由于指令重排
 > ThreadLocalMap 使用的是开放地址法（open addressing）中的线性探测法来处理哈希冲突。当发生冲突时，会依次向后查找下一个空槽位进行插入或查找，直到找到匹配的 key 或空位。
 
 ## ThreadLocalMap为什么使用线性探测法而不是链表
->因为 ThreadLocalMap 是线程私有、低冲突的轻量级结构，不需要链表或红黑树那样复杂的冲突处理，线性探测法更简单、内存更省、局部性更好，足够满足它的设计目标。
+>因为 ThreadLocalMap 是线程私有、低冲突的结构，不需要链表或红黑树那样复杂的冲突处理，线性探测法更简单、更省内存，足够满足它的设计目标。
 
 ## InheritableThreadLocal 是什么
-> InheritableThreadLocal 是 ThreadLocal 的增强实现，支持在子线程创建时自动继承父线程中的变量副本，底层通过在 Thread 构造函数中复制父线程的 inheritableThreadLocals 实现。但它仅在线程创建时生效，对线程池无效，解决线程池传递上下文需要使用 TTL 等增强类。
+> InheritableThreadLocal 是 ThreadLocal 的增强实现，支持在子线程创建时自动继承父线程中的变量副本，底层通过在 Thread 构造函数中复制父线程的 inheritableThreadLocals 实现。但它仅在线程创建时生效，对线程池无效，解决线程池传递上下文需要使用 阿里的TTL 增强。
 
 ## 为什么 InheritableThreadLocal 在 ThreadPoolExecutor 中失效
 >InheritableThreadLocal 的值复制机制只在线程创建时触发，而线程池为了提升性能，会复用已有线程，不会每次任务都重新创建线程。子线程不会再次从父线程复制 InheritableThreadLocal 的值，导致上下文传递失败。
