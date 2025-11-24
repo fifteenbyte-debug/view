@@ -1,8 +1,80 @@
+## Broker的作用是什么
+1. 接收生产者发送的消息，并把消息顺序写入CommitLog中，建立索引文件。
+2. 存储了topic、consumer group消费的offset的信息，为消费者提供消息拉取服务
+3. 支持主从复制与故障切换
+4. 支持限流、延迟消息调度等高级功能
+   5. 定时向 NameServer 上报自身管理的数据的情况
+
+## 说一下Broker的集群
+Broker节点集群是一个主备集群，有Master与Slave两个角色。Master负责处理读写操作请求，Slave负责对Master中的数据进行备份和故障切换。
+Master与Slave 的对应关系是通过指定相同的BrokerName、不同的BrokerId 来确定的，BrokerId为0表示Master，非0表示Slave。每个Broker会与NameServer集群中的所有节点建立长连接，定时向 NameServer 上报自己管理的数据的情况
+
+## broker的消息存储在哪里
+RocketMQ中的消息存储在本地文件系统中，核心文件包括
+1. abort：该文件在Broker启动后会自动创建，正常关闭Broker，该文件会自动消失。若在没有启动Broker的情况下，发现这个文件是存在的，则说明之前Broker的关闭是非正常关闭。
+2. checkpoint：其中存储着commitlog、consumequeue、index文件的最后刷盘时间戳
+3. commitlog
+4. consumequeue
+5. index
+6. config：存放着Broker运行期间的一些配置数据
+7. lock：运行期间使用到的全局资源锁
+
+## 说一下commitlog文件
+1. 一个Broker中有一个commitlog目录，commitlog目录中存放着很多的mappedFile文件，Broker中的所有消息都是存储到这些mappedFile文件中的。mappedFile文件大小 小于等于1G，文件名由20位十进制数构成，表示当前文件的第一条消息的起始位移偏移量。
+2. 这些消息在Broker中存放时并没有被按照Topic进行分类存放，即无论当前Broker中存放着多少Topic的消息，这些消息都是被顺序写入到了mappedFile文件中的。
+   当消息写入到 CommitLog 后，该消息对于消费者是不可见的，只有在 ConsumeQueue 中增加这条消息的索引后，消费者才能消费到这条消息
+
+
+## 说一下consumequeue
+1. RocketMQ 出于写入优先的考虑，是将消息直接写入 CommitLog中
+2. 虽然写入的效率非常高，但是消费者需要按照 Topic 来从 CommitLog 中读取消息，所以rocketmq还需要一个索引让消费者能够快速读取到Topic 中的消息，这个索引就是consumequeue。
+3. 当一条消息写入到 CommitLog 后，就会创建这条消息的索引，采用异步的方式把索引写入对应ConsumeQueue里。
+4. consumequeue是一个目录，里面是以topic名称命名的目录，在topic目录下是以queueId命名的目录，queueId目录下存的是consumequeue文件，consumequeue文件是commitlog的索引文件，可以根据consumequeue定位到具体的消息。
+5. consumequeue文件默认可以包含30w个索引单元，每个索引单元包含了消息的三个属性：消息在commit log文件中的偏移量、消息长度、消息Tag的哈希值。这三个属性占20
+   个字节，所以每个文件的大小是固定的30w * 20字节，大小不到6M。一个consumequeue文件中所有消息的Topic一定是相同的。但每条消息的Tag可能是不同的
+6.  consumequeue文件名也由20位数字构成，表示当前文件的第一个索引条目的起始位移偏移量。
+
+
+## 说一下indexFile
+1. indexFile文件存储在的index目录里，它的结构类似HashMap，hash冲突采用的是链表方式解决，采用的是头插法。可以通过MessageKey的哈希值映射到CommitLog的物理偏移量，
+
+2. indexFile文件名是一个时间戳，是当前文件创建的时间。之所以这样命名是因为一个indexFile写完一个会继续写下一个，仅仅一个key无法定位到具体的indexFile，时间范围就为了更精确的定位到具体的indexFile。
+
+## indexFile文件是什么时候创建的
+1. 当第一条带key的消息发送来后，系统发现没有indexFile，此时会创建第一个indexFile文件
+2. 当一个indexFile中挂载的index索引单元数量超出2000w个时，会创建新的indexFile。
+
+
+## broker消息的写入过程
+1. Broker 接收到消息后，先写入内存中的 CommitLog 缓存，再通过异步刷盘（默认）或同步刷盘策略写入磁盘；
+2. 后台线程实时从 CommitLog 中解析消息，按 Topic+Queue 维度构建 ConsumeQueue，并写入磁盘；
+3. 若消息指定了 Key，Broker 会额外构建 IndexFile（索引文件），支持按 Key 快速查询消息。
+
+
+## 说一下Broker的模块都有哪些
+1. Remoting Module：整个Broker的实体，负责处理来自clients端的请求。而这个Broker实体则由以下模块构成。
+2. Client Manager：客户端管理器。负责接收、解析客户端(Producer/Consumer)请求，管理客户端。例如，维护Consumer的Topic订阅信息
+3. Store Service：存储服务。提供方便简单的API接口，处理消息存储到物理硬盘和消息查询功能。
+4. HA Service：高可用服务，提供Master Broker 和 Slave Broker之间的数据同步功能。
+5. Index Service：索引服务。根据特定的Message key，对投递到Broker的消息进行索引服务，同时也提供根据Message Key对消息进行快速查询的功能。
+
+## 说一下Broker的主从的复制策略
+1. 同步复制（也叫同步双写）：消息写入master后，master会等待至少一个slave同步数据成功后才向producer返回成功ACK，安全性高，不存在消息丢失的情况，但是吞吐量下降。
+2. 异步复制：消息写入master后，master立即向producer返回成功ACK，无需等待slave同步数据成功。系统的吞吐量高，但是存在消息丢失的风险。
+
+## 说一下Broker的刷盘策略
+1. 同步刷盘：消息写入缓存后，等待刷盘完成才返回成功，可靠性高但吞吐量较低。
+2. 异步刷盘：当消息写入到broker的操作系统缓存后后即表示消息写入成功，不需要等待消息持久化到磁盘。吞吐量高但有宕机丢失风险；
+
 ## NameServer的作用是什么
 NameServer是一个Broker与Topic路由的注册中心，支持Broker的动态注册与发现。
 > 主要包括两个功能：
 >1. Broker管理：接受Broker集群的注册信息并且保存下来作为路由信息的基本数据；提供心跳检测机制，检查Broker是否还存活。
 >2. 路由信息管理：每个NameServer中都保存着Broker集群的整个路由信息和队列信息。Producer和Consumer通过NameServer可以获取整个Broker集群的路由信息，然后进行消息的投递和消费。
+NameServer是一个注册中心，支持Broker的注册，支持Producer和Consumer进行路由发现
+1. Broker启动后会向所有的NameServer节点注册自己的元数据，包括ip、端口号、topic的分布情况。并且会不断的跟NameServer发送心跳，证明自己的存活状态。
+2. Producer和Consumer启动后会连接NameServer，拉取最新的路由信息并缓存下来，后面会定期去NameServer查询最新的路由信息，也就是topic和broker的映射。拿到数据后会直接和Broker建立连接。
+3. 这样Producer和Consumer配置的时候值需要配置NameServer的地址就可以了，不需要关心Broker的具体地址。
 
 ## Producer和NameServer的路由注册
 1. NameServer通常也是以集群的方式部署，不过，NameServer是无状态的，NameServer集群中的各个节点间是无差异的，各节点间相互不进行信息通讯。那各节点中的数据是不同步的，在Broker节点启动时，轮询NameServer列表，与每个NameServer节点建立长连接，发起注册请求。在
@@ -16,21 +88,6 @@ NameServer内部维护着⼀个Broker列表，用来动态存储Broker的信息�
 2. 客户端在配置时必须要写上NameServer集群的地址，客户端首先会生产一个随机数，然后再与NameServer节点数量取模，此时得到的就是所要连接的节点索引，然后就会进行连接。如果连接失败，则会采用随机策略，逐个尝试着去连接其它节
 点。也就是说Consumer和NameServer的连接首先采用的是随机策略进行的选择，失败后采用的是轮询策略。
 
-## Broker的作用是什么
-Broker充当着消息中转角色，负责存储消息、转发消息。Broker在RocketMQ系统中负责接收并存储从生产者发送来的消息，同时为消费者的拉取请求作准备。Broker同时也存储着消息相关的元数据，包括
-消费者组消费进度偏移offset、主题、队列等。
-
-## 说一下Broker的模块都有哪些
-1. Remoting Module：整个Broker的实体，负责处理来自clients端的请求。而这个Broker实体则由以下模块构成。
-2. Client Manager：客户端管理器。负责接收、解析客户端(Producer/Consumer)请求，管理客户端。例如，维护Consumer的Topic订阅信息
-3. Store Service：存储服务。提供方便简单的API接口，处理消息存储到物理硬盘和消息查询功能。
-4. HA Service：高可用服务，提供Master Broker 和 Slave Broker之间的数据同步功能。
-5. Index Service：索引服务。根据特定的Message key，对投递到Broker的消息进行索引服务，同时也提供根据Message Key对消息进行快速查询的功能。
-
-## 说一下Broker的集群
-Broker节点集群是一个主从集群，即集群中具有Master与Slave两种角色。Master负责处理读写操作请求，Slave负责对Master中的数据进行备份。当Master挂掉了，Slave则会自动切换为Master去工作。所
-以这个Broker集群是主备集群。一个Master可以包含多个Slave，但一个Slave只能隶属于一个Master。Master与Slave 的对应关系是通过指定相同的BrokerName、不同的BrokerId 来确定的。每个Broker与NameServer集群中的所有节点建立长连接，定时注册Topic信
-息到所有NameServer。 
 
 
 ## 说一下RocketMQ的工作流程
@@ -62,20 +119,6 @@ Broker节点集群是一个主从集群，即集群中具有Master与Slave两种
 ## perm的作用是什么
 perm用于设置对当前创建Topic的操作权限：2表示只写，4表示只读，6表示读写
 
-## 说一下Broker的主从的复制策略
-1. 同步复制：消息写入master后，master会等待slave同步数据成功后才向producer返回成功ACK
-2. 异步复制：消息写入master后，master立即向producer返回成功ACK，无需等待slave同步数据成功。异步复制策略会降低系统的写入延迟，RT变小，提高了系统的吞吐量。
-但是异步复制有一个缺点就是当master宕机后slave能够自动切换为master。不过由于slave从master的同步具有短暂的延迟（毫秒级），所以当master宕机后，这种异步复制方式可能会存在少量消息的丢失问题。
-
-## 说一下Broker的同步双写
-指的是消息写入master成功后，master会等待slave同步数据成功后才向producer返回成功ACK，即master与slave都要写入成功后才会返回成功ACK，这就是双写。
-这个模式与异步复制模式相比，优点是消息的安全性更高，不存在消息丢失的情况。但单个消息的RT略高，从而导致性能要略低（大约低10%）。
-
-## 说一下Broker的刷盘策略
-1. 同步刷盘：当消息持久化到broker的磁盘后才算是消息写入成功。
-2. 异步刷盘：当消息写入到broker的内存后即表示消息写入成功，不需要等待消息持久化到磁盘。异步刷盘策略会降低系统的写入延迟，RT变小，提高了系统的吞吐量。
-消息写入到Broker的内存，一般是写入到了PageCache。对于异步刷盘策略，消息会写入到PageCache后立即返回成功ACK。但并不会立即做落盘操作，而是当PageCache到达一定量时会自动进行落盘。
-异步刷盘策略有一个缺点就是，当消息写入到了PageCache，但是还没有刷盘到磁盘，这个时候，服务器宕机了，这部分数据就丢失了。
 
 ## 消息的生产过程
 1. Producer发送消息之前，会先向NameServer发出获取消息Topic的路由信息的请求
@@ -99,35 +142,6 @@ BrokerData。BrokerData中包含brokerName及一个map。该map的key为brokerId
 >2. 最小投递延迟算法：该算法会统计每次消息投递的时间延迟，然后根据统计出的结果将消息投递到时间延迟最小的Queue。 如果延迟相同，则采用轮询算法投递。该算法可以有效提升消息的投递性能。
 这个算法也存在一个问题：消息在Queue上的分配不均匀。投递延迟小的Queue其可能会存在大量的消息。而对该Queue的消费者压力会增大，降低消息的消费能力，可能会导致MQ中消息的堆积。
 
-## broker的消息存储在哪里
-RocketMQ中的消息存储在本地文件系统中，这些相关文件默认在当前用户主目录下的store目录中。这个目录下面包含的文件包括
-1. abort：该文件在Broker启动后会自动创建，正常关闭Broker，该文件会自动消失。若在没有启动Broker的情况下，发现这个文件是存在的，则说明之前Broker的关闭是非正常关闭。
-2. checkpoint：其中存储着commitlog、consumequeue、index文件的最后刷盘时间戳
-3. commitlog：其中存放着commitlog文件，而消息是写在commitlog文件中的
-4. config：存放着Broker运行期间的一些配置数据
-5. consumequeue：其中存放着consumequeue文件，队列就存放在这个目录中
-6. index：其中存放着消息索引文件indexFile
-7. lock：运行期间使用到的全局资源锁
-
-## 说一下commitlog文件
-1. commitlog目录中存放着很多的mappedFile文件，当前Broker中的所有消息都是落盘到这些mappedFile文件中的。mappedFile文件大小 小于等于1G，文件名由20位十进制数构成，表示当前文件的第一条消息的起始位移偏移量。
-2. 需要注意的是，一个Broker中仅包含一个commitlog目录，所有的mappedFile文件都是存放在该目录中的。即无论当前Broker中存放着多少Topic的消息，这些消息都是被顺序写入到了mappedFile文件中的。也就是说，这些消息在Broker中存放时并没有被按照Topic进行分类存放。
-
-## 说一下mappedFile
-mappedFile文件是顺序读写的文件，所以访问效率很高。mappedFile文件内容由一个个的消息单元构成。每个消息单元中包含消息总长度、消息的物理位置、消息体内容Body、消息体长度、消息主题、Topic长度、消息所在的队列QueueId、消
-息在Queue中存储的偏移量等内容。
-
-## 说一下consumequeue
-1. 为了提高效率，会为每个Topic在~/store/consumequeue中创建一个目录，目录名为Topic名称。在该Topic目录下，会再为每个该Topic的Queue建立一个目录，目录名为queueId。每个目录中存放着若干
-consumequeue文件，consumequeue文件是commitlog的索引文件，可以根据consumequeue定位到具体的消息。
-2. consumequeue文件名也由20位数字构成，表示当前文件的第一个索引条目的起始位移偏移量。与mappedFile文件名不同的是，其后续文件名是固定的。因为consumequeue文件大小是固定不变的。
-3. 每个consumequeue文件可以包含30w个索引条目，每个索引条目包含了三个消息重要属性：消息在mappedFile文件中的偏移量CommitLog Offset、消息长度、消息Tag的hashcode值。这三个属性占20
-个字节，所以每个文件的大小是固定的30w * 20字节。一个consumequeue文件中所有消息的Topic一定是相同的。但每条消息的Tag可能是不同的
-
-## broker消息的写入过程
-1. Broker根据queueId，获取到该消息对应索引条目要在consumequeue目录中的写入偏移量，即QueueOffset
-2. 将queueId、queueOffset等数据，与消息一起封装为消息单元
-3. 将消息单元写入到commitlog，同时，形成消息索引条目，将消息索引条目分发到相应的consumequeue
 
 ## 消息拉取的过程
 1. Consumer获取到其要消费消息所在Queue的已经消费消息偏移量offset，计算出其要消费消息的消息offset。也就是已经消费消息偏移量offset+1
@@ -156,17 +170,6 @@ mappedFile文件就类似于Kafka中的segment段。
 >3. Kafka中没有二级分类标签Tag这个概念
 >4. Kafka中无需索引文件。因为生产者是将消息直接写在了partition中的，消费者也是直接从partition中读取数据的
 
-## 说一下indexFile
-除了通过通常的指定Topic进行消息消费外，RocketMQ还提供了根据key进行消息查询的功能。该查询是通过store目录中的index子目录中的indexFile进行索引实现的快速查询。当然，这个indexFile中的索
-引数据是在包含了key的消息被发送到Broker时写入的。如果消息中没有包含key，则不会写入。
-
-## indexFile的文件名为当前文件被创建时的时间戳。这个时间戳有什么用处呢？
-根据业务key进行查询时，查询条件除了key之外，还需要指定一个要查询的时间戳，表示要查询不大于该时间戳的最新的消息，即查询指定时间戳之前存储的最新消息。这个时间戳文件名可以简化查询，提高查询效率。
-
-## indexFile文件是什么时候创建的
-1. 当第一条带key的消息发送来后，系统发现没有indexFile，此时会创建第一个indexFile文件
-2. 当一个indexFile中挂载的index索引单元数量超出2000w个时，会创建新的indexFile。当带key的消息发送到来后，系统会找到最新的indexFile，并从其indexHeader的最后4字节中读取到
-indexCount。若indexCount >= 2000w时，会创建新的indexFile。
 
 ## 消费模式都有哪些
 1. 广播消费模式下，相同Consumer Group的每个Consumer实例都接收同一个Topic的全量消息。也就是说每条消息都会被发送到Consumer Group中的每个Consumer。
@@ -461,3 +464,5 @@ Producer对发送失败的消息进行重新发送的机制，称为消息发送
 标Broker是从该Set集合中选择的。再定义一个定时任务，定期从Map集合中将长期未发生发送异常的Broker清理出去，并添加到Set集合。
 2. 为Producer中的Broker实例添加一个标识，例如是一个AtomicBoolean属性。只要该Broker上发生过发送异常，就将其置为true。选择目标Broker就是选择该属性值为false的Broker。再定义一个定时任务，定期将Broker的该属性置为false。
 3. 为Producer中的Broker实例添加一个标识，例如是一个AtomicLong属性。只要该Broker上发生过发送异常，就使其值增一。选择目标Broker就是选择该属性值最小的Broker。若该值相同，采用轮询方式选择。
+
+## 是否可以从broker的slave节点消费数据，有什么优缺点
