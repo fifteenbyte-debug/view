@@ -3,7 +3,7 @@
 2. 存储了topic、consumer group消费的offset的信息，为消费者提供消息拉取服务
 3. 支持主从复制与故障切换
 4. 支持限流、延迟消息调度等高级功能
-   5. 定时向 NameServer 上报自身管理的数据的情况
+5. 定时向 NameServer 上报自身管理的数据的情况
 
 ## 说一下Broker的集群
 Broker节点集群是一个主备集群，有Master与Slave两个角色。Master负责处理读写操作请求，Slave负责对Master中的数据进行备份和故障切换。
@@ -36,12 +36,11 @@ RocketMQ中的消息存储在本地文件系统中，核心文件包括
 
 
 ## 说一下indexFile
-1. indexFile文件存储在的index目录里，它的结构类似HashMap，hash冲突采用的是链表方式解决，采用的是头插法。可以通过MessageKey的哈希值映射到CommitLog的物理偏移量，
-
-2. indexFile文件名是一个时间戳，是当前文件创建的时间。之所以这样命名是因为一个indexFile写完一个会继续写下一个，仅仅一个key无法定位到具体的indexFile，时间范围就为了更精确的定位到具体的indexFile。
+1. indexFile文件存储在的index目录里，它的结构类似HashMap，hash冲突采用的是链表方式解决，采用的是头插法。可以通过MessageKey的哈希值映射到CommitLog的物理偏移量。
+2. indexFile文件名是一个时间戳，是当前文件创建的时间。通过时间戳和key能够定位到我们要查询的消息。之所以这样命名是因为一个indexFile写完一个会继续写下一个，仅仅一个key无法定位到具体的indexFile，时间范围就为了更精确的定位到具体的indexFile。
 
 ## indexFile文件是什么时候创建的
-1. 当第一条带key的消息发送来后，系统发现没有indexFile，此时会创建第一个indexFile文件
+1. 当第一条带key的消息发送来后，系统发现没有indexFile，就会创建第一个indexFile文件
 2. 当一个indexFile中挂载的index索引单元数量超出2000w个时，会创建新的indexFile。
 
 
@@ -49,6 +48,15 @@ RocketMQ中的消息存储在本地文件系统中，核心文件包括
 1. Broker 接收到消息后，先写入内存中的 CommitLog 缓存，再通过异步刷盘（默认）或同步刷盘策略写入磁盘；
 2. 后台线程实时从 CommitLog 中解析消息，按 Topic+Queue 维度构建 ConsumeQueue，并写入磁盘；
 3. 若消息指定了 Key，Broker 会额外构建 IndexFile（索引文件），支持按 Key 快速查询消息。
+
+## 说一下Broker的刷盘策略
+1. 同步刷盘：消息写入缓存后，等待刷盘完成才返回成功，可靠性高但吞吐量较低。
+2. 异步刷盘：当消息写入到broker的操作系统缓存后后即表示消息写入成功，不需要等待消息持久化到磁盘。吞吐量高但有宕机丢失风险；
+
+
+## 说一下Broker的主从的复制策略
+1. 同步复制（也叫同步双写）：消息写入master后，master会等待至少一个slave同步数据成功后才向producer返回成功ACK，安全性高，不存在消息丢失的情况，但是吞吐量下降。
+2. 异步复制：消息写入master后，master立即向producer返回成功ACK，无需等待slave同步数据成功。系统的吞吐量高，但是存在消息丢失的风险。
 
 
 ## 说一下Broker的模块都有哪些
@@ -58,59 +66,41 @@ RocketMQ中的消息存储在本地文件系统中，核心文件包括
 4. HA Service：高可用服务，提供Master Broker 和 Slave Broker之间的数据同步功能。
 5. Index Service：索引服务。根据特定的Message key，对投递到Broker的消息进行索引服务，同时也提供根据Message Key对消息进行快速查询的功能。
 
-## 说一下Broker的主从的复制策略
-1. 同步复制（也叫同步双写）：消息写入master后，master会等待至少一个slave同步数据成功后才向producer返回成功ACK，安全性高，不存在消息丢失的情况，但是吞吐量下降。
-2. 异步复制：消息写入master后，master立即向producer返回成功ACK，无需等待slave同步数据成功。系统的吞吐量高，但是存在消息丢失的风险。
-
-## 说一下Broker的刷盘策略
-1. 同步刷盘：消息写入缓存后，等待刷盘完成才返回成功，可靠性高但吞吐量较低。
-2. 异步刷盘：当消息写入到broker的操作系统缓存后后即表示消息写入成功，不需要等待消息持久化到磁盘。吞吐量高但有宕机丢失风险；
 
 ## NameServer的作用是什么
 NameServer是一个Broker与Topic路由的注册中心，支持Broker的动态注册与发现。
-> 主要包括两个功能：
->1. Broker管理：接受Broker集群的注册信息并且保存下来作为路由信息的基本数据；提供心跳检测机制，检查Broker是否还存活。
->2. 路由信息管理：每个NameServer中都保存着Broker集群的整个路由信息和队列信息。Producer和Consumer通过NameServer可以获取整个Broker集群的路由信息，然后进行消息的投递和消费。
-NameServer是一个注册中心，支持Broker的注册，支持Producer和Consumer进行路由发现
-1. Broker启动后会向所有的NameServer节点注册自己的元数据，包括ip、端口号、topic的分布情况。并且会不断的跟NameServer发送心跳，证明自己的存活状态。
-2. Producer和Consumer启动后会连接NameServer，拉取最新的路由信息并缓存下来，后面会定期去NameServer查询最新的路由信息，也就是topic和broker的映射。拿到数据后会直接和Broker建立连接。
-3. 这样Producer和Consumer配置的时候值需要配置NameServer的地址就可以了，不需要关心Broker的具体地址。
+1. NameServer通常也是以集群的方式部署，不过，NameServer是无状态的，各节点间相互不进行信息通讯。Broker启动后会向定时所有的NameServer节点注册自己的元数据，包括ip、端口号、topic的分布情况。
+2. Producer和Consumer启动后会连接NameServer，拉取最新的路由信息并缓存下来，也就是topic和broker的映射，后面会定期去NameServer查询最新的路由信息。拿到数据后会直接和Broker建立连接。
+这样Producer和Consumer配置的时候只需要配置NameServer的地址就可以了，不需要关心Broker的具体地址。
+3. 这个NameServer的设计有一个缺点，就是NameServer并不能随便扩容。因为，如果Broker不重新配置，新增的NameServer对于Broker来说是不可见的，就不会向这个NameServer进行注册。
 
-## Producer和NameServer的路由注册
-1. NameServer通常也是以集群的方式部署，不过，NameServer是无状态的，NameServer集群中的各个节点间是无差异的，各节点间相互不进行信息通讯。那各节点中的数据是不同步的，在Broker节点启动时，轮询NameServer列表，与每个NameServer节点建立长连接，发起注册请求。在
-NameServer内部维护着⼀个Broker列表，用来动态存储Broker的信息。
-2. Broker节点为了证明自己是活着的，为了维护与NameServer间的长连接，会将最新的信息以心跳包的
-方式上报给NameServer，每30秒发送一次心跳。
-3. 这个NameServer的设计有一个缺点，就是NameServer并不能随便扩容。因为，若Broker不重新配置，新增的NameServer对于Broker来说是不可见的，其不会向这个NameServer进行注册。
 
-## Consumer和NameServer的路由发现
+## NameServer的路由发现
 1. RocketMQ的路由发现采用的是Pull模型。当Topic路由信息出现变化时，NameServer不会主动推送给客户端，而是客户端定时拉取主题最新的路由。默认客户端每30秒会拉取一次最新的路由。
-2. 客户端在配置时必须要写上NameServer集群的地址，客户端首先会生产一个随机数，然后再与NameServer节点数量取模，此时得到的就是所要连接的节点索引，然后就会进行连接。如果连接失败，则会采用随机策略，逐个尝试着去连接其它节
-点。也就是说Consumer和NameServer的连接首先采用的是随机策略进行的选择，失败后采用的是轮询策略。
-
+2. 客户端在配置时必须要写上NameServer集群的地址，也就是说Consumer和NameServer的连接首先采用的是随机策略进行的选择，失败后采用的是轮询策略。
 
 
 ## 说一下RocketMQ的工作流程
-1. 启动NameServer，NameServer启动后开始监听端口，等待Broker、Producer、Consumer连接。
+1. NameServer启动后开始监听端口，等待Broker、Producer、Consumer连接。
 2. 启动Broker时，Broker会与所有的NameServer建立并保持长连接，然后每30秒向NameServer定时发送心跳包。
-3. 发送消息前，可以先创建Topic，创建Topic时需要指定该Topic要存储在哪些Broker上，当然，在创建Topic时也会将Topic与Broker的关系写入到NameServer中。不过，这步是可选的，也可以在发送消息时自动创建Topic。
+3. 发送消息前，可以先创建Topic
 4. Producer发送消息，启动时先跟NameServer集群中的其中一台建立长连接，并从NameServer中获取路由信息，即当前发送的Topic消息的Queue与Broker的地址（IP+Port）的映射关系。然后根据算法
-策略从队选择一个Queue，与队列所在的Broker建立长连接从而向Broker发消息。当然，在获取到路由信息后，Producer会首先将路由信息缓存到本地，再每30秒从NameServer更新一次路由信息。
-5. Consumer跟Producer类似，跟其中一台NameServer建立长连接，获取其所订阅Topic的路由信息，然后根据算法策略从路由信息中获取到其所要消费的Queue，然后直接跟Broker建立长连接，开始消费其中的消息。Consumer在获取到路由信息后，同样也会每30秒从NameServer更新一次路由信息。不过
+策略选择一个队列，与队列所在的Broker建立长连接从而向Broker发消息。当然，在获取到路由信息后，Producer会首先将路由信息缓存到本地，再每30秒从NameServer更新一次路由信息。
+5. Consumer跟Producer类似，跟其中一台NameServer建立长连接，获取其所订阅Topic的路由信息，然后根据算法策略从路由信息中获取到其所要消费队列，然后直接跟Broker建立长连接，开始消费其中的消息。Consumer在获取到路由信息后，同样也会每30秒从NameServer更新一次路由信息。不过
 不同于Producer的是，Consumer还会向Broker发送心跳，以确保Broker的存活状态。
 
 ## Topic的创建模式
 手动创建Topic时，有两种模式：
->1. 集群模式：该模式下创建的Topic在该集群中，所有Broker中的Queue数量是相同的。
->2. Broker模式：该模式下创建的Topic在该集群中，每个Broker中的Queue数量可以不同。
+>1. 集群模式：所有Broker中的队列的数量是相同的。
+>2. Broker模式：每个Broker中的队列的数量可以不同。
 
-自动创建Topic时，默认采用的是Broker模式，会为每个Broker默认创建4个Queue
+自动创建Topic时，会为每个Broker默认创建4个Queue
 
 ## 说一下RocketMQ的读写队列
-1. 从物理上来讲，读/写队列是同一个队列。读/写队列是逻辑上进行区分的概念。一般情况下，读/写队列数量是相同的。
+1. 读/写队列是同一个队列。读/写队列是逻辑上进行区分的概念。一般情况下，读/写队列数量是相同的。
 2. 但是也是可以设置读写队列不同，比如，创建Topic时设置的写队列数量为8，读队列数量为4，此时系统会创建8个Queue，Producer会将消息写入到这8个队列，但Consumer只会消费前4个队列中的消息，
 后4个队列中的消息是不会被消费到的。
-3. 在比如，创建Topic时设置的写队列数量为4，读队列数量为8，此时系统会创建8个Queue。Producer会将消息写入到前4个队列，但Consumer会消费8个队列中的数据。但是后4个队列中是没有消息的。
+3. 再比如，创建Topic时设置的写队列数量为4，读队列数量为8，此时系统会创建8个Queue。Producer会将消息写入到前4个队列，但Consumer会消费8个队列中的数据。但是后4个队列中是没有消息的。
 
 ## 为什么读写队列可以设置的不同，这样设计的意义是什么
 其这样设计的目的是为了，方便Topic的Queue的缩容.例如，原来创建的Topic中包含16个Queue，如何能够使其Queue缩容为8个，还不会丢失消息？可以动态修改写队列数量为8，读队列数量不变。此时新的消息只能写入到前8个队列，而消费都消费的却是
@@ -121,55 +111,35 @@ perm用于设置对当前创建Topic的操作权限：2表示只写，4表示只
 
 
 ## 消息的生产过程
-1. Producer发送消息之前，会先向NameServer发出获取消息Topic的路由信息的请求
-2. NameServer返回该Topic的路由表及Broker列表
-3. Producer根据代码中指定的Queue选择策略，从Queue列表中选出一个队列，用于后续存储消息
+1. Producer发送消息之前，会先向NameServer获取消息所属Topic的相关信息
+3. Producer从队列列表中选出一个队列，用于后续存储消息
 4. Producer对消息做一些特殊处理，例如，消息本身超过4M，则会对其进行压缩
-5. Producer向选择出的Queue所在的Broker发出RPC请求，将消息发送到选择出的Queue
-
-## 路由表包含什么
-实际是一个Map，key为Topic名称，value是一个QueueData实例列表。QueueData并不是一个Queue对应一个QueueData，而是一个Broker中该Topic的所有Queue对应一个QueueData。即，只要涉及到该Topic的Broker，一个Broker对应一个QueueData。QueueData中
-包含brokerName。简单来说，路由表的key为Topic名称，value则为所有涉及该Topic的BrokerName列表。
-
-## broker列表中包含什么
-实际是一个Map。key为brokerName，value为BrokerData。这个设计不是一个Broker对应一个BrokerData实例，一套brokerName名称相同的Master-Slave小集群对应一个
-BrokerData。BrokerData中包含brokerName及一个map。该map的key为brokerId，value为该broker对应的地址。brokerId为0表示该broker为Master，非0表示Slave。
+5. Producer把消息发送到选择的队列所在的的broker中
 
 ## Queue选择算法
 对于无序消息，其Queue选择算法，也就是消息投递算法，常见的有两种：
->1. 轮询算法:默认选择算法。该算法保证了每个Queue中可以均匀的获取到消息。这个算法存在一个问题：由于某些原因，在某些Broker上的Queue可能投递延迟较严重。从而导致
+>1. 轮询算法:默认选择算法。该算法保证了每个队列中可以均匀的获取到消息。这个算法存在一个问题：由于某些原因，在某些Broker上的队列可能投递延迟较严重。从而导致
     Producer的缓存队列中出现较大的消息积压，影响消息的投递性能。
->2. 最小投递延迟算法：该算法会统计每次消息投递的时间延迟，然后根据统计出的结果将消息投递到时间延迟最小的Queue。 如果延迟相同，则采用轮询算法投递。该算法可以有效提升消息的投递性能。
-这个算法也存在一个问题：消息在Queue上的分配不均匀。投递延迟小的Queue其可能会存在大量的消息。而对该Queue的消费者压力会增大，降低消息的消费能力，可能会导致MQ中消息的堆积。
+>2. 最小投递延迟算法：该算法会统计每次消息投递的时间延迟，然后根据统计出的结果将消息投递到时间延迟最小的队列。 如果延迟相同，则采用轮询算法投递。该算法可以有效提升消息的投递性能。
+这个算法也存在一个问题：消息在队列上的分配不均匀。投递延迟小的队列其可能会存在大量的消息。而对该队列的消费者压力会增大，可能会导致MQ中消息的堆积。
 
 
 ## 消息拉取的过程
-1. Consumer获取到其要消费消息所在Queue的已经消费消息偏移量offset，计算出其要消费消息的消息offset。也就是已经消费消息偏移量offset+1
-2. Consumer向Broker发送拉取请求，其中会包含其要拉取消息的Queue、消息offset及消息Tag。
+1. Consumer获取队列已经消费的偏移量，计算出其要消费消息的消息offset。也就是已经消费消息偏移量offset+1
+2. Consumer向Broker发送拉取请求，其中会包含其要拉取消息的队列、消息offset及消息Tag。
 3. Broker计算在该consumequeue中的queueOffset。queueOffset = 消息offset * 20字节
 4. 从该queueOffset处开始向后查找第一个指定Tag的索引条目。
 5. 解析该索引条目的前8个字节，即可定位到该消息在commitlog中的commitlog offset
 6. 从对应commitlog offset中读取消息单元，并发送给Consumer
 
 ## RocketMQ中，无论是消息本身还是消息索引，都是存储在磁盘上的。其不会影响消息的消费吗？
-1. 首先，RocketMQ对文件的读写操作是通过mmap零拷贝进行的，将对文件的操作转化为直接对内存地址进行操作，从而极大地提高了文件的读写效率。
-2. 其次，consumequeue中的数据是顺序存放的，还引入了PageCache的预读取机制，使得对consumequeue文件的读取几乎接近于内存读取，即使在有消息堆积情况下也不会影响性能。
-3. RocketMQ中可能会影响性能的是对commitlog文件的读取。因为对commitlog文件来说，读取消息时会产生大量的随机访问，而随机访问会严重影响性能。不过，如果选择合适的系统IO调度算法，随机读的性能也会有所提升。
+1. consumequeue中的数据是顺序存放的，还引入了PageCache的预读取机制，使得对consumequeue文件的读取几乎接近于内存读取。
+2. RocketMQ中可能会影响性能的是对commitlog文件的读取。因为对commitlog文件来说，读取消息时会产生大量的随机访问，而随机访问会严重影响性能。不过，如果选择合适的系统IO调度算法，随机读的性能也会有所提升。
 
 ## 说一下PageCache机制
 PageCache机制，页缓存机制，是OS对文件的缓存机制，用于加速对文件的读写操作。一般来说，程序对文件进行顺序读写的速度几乎接近于内存读写速度。
 >1. 写操作：OS会先将数据写入到PageCache中，随后会以异步方式由pdflush（page dirty flush)内核线程将Cache中的数据刷盘到物理磁盘
 >2. 读操作：若用户要读取数据，其首先会从PageCache中读取，若没有命中，则OS在从物理磁盘上加载该数据到PageCache的同时，也会顺序对其相邻数据块中的数据进行预读取。
-
-## rocketmq和kafka的对比
-RocketMQ的很多思想来源于Kafka，其中commitlog与consumequeue就是。RocketMQ中的commitlog目录与consumequeue的结合就类似于Kafka中的partition分区目录。
-mappedFile文件就类似于Kafka中的segment段。
->1. Kafka中的Topic的消息被分割为一个或多个partition。partition是一个物理概念，对应到系统上就是topic目录下的一个或多个目录。每个partition中包含的文件称为segment，是具体存放消息
-的文件。
->2. Kafka中消息存放的目录结构是：topic目录下有partition目录，partition目录下有segment文件
->3. Kafka中没有二级分类标签Tag这个概念
->4. Kafka中无需索引文件。因为生产者是将消息直接写在了partition中的，消费者也是直接从partition中读取数据的
-
 
 ## 消费模式都有哪些
 1. 广播消费模式下，相同Consumer Group的每个Consumer实例都接收同一个Topic的全量消息。也就是说每条消息都会被发送到Consumer Group中的每个Consumer。
@@ -178,8 +148,107 @@ mappedFile文件就类似于Kafka中的segment段。
 ## 不同的消费模式消息保存进度有什么区别
 1. 广播模式：消费进度保存在consumer端。因为广播模式下consumer group中每个consumer都会
 消费所有消息，但它们的消费进度是不同。所以consumer各自保存各自的消费进度。
-2. 集群模式：消费进度保存在broker中。consumer group中的所有consumer共同消费同一个Topic中的消息，同一条消息只会被消费一次。消费进度会参与到了消费的负载均衡中，所以消费进度是
-需要共享的。下图是broker中存放的各个Topic的各个Queue的消费进度。
+2. 集群模式：消费进度保存在broker中。consumer group中的所有consumer共同消费同一个Topic中的消息，同一条消息只会被消费一次，所以消费进度是
+需要共享的。
+
+## 什么是消费进度记录器
+1. 对于广播消费模式来说，Consumer本身就是消费进度记录器。
+2. 对于集群消费模式来说，Broker是消费进度记录器。
+
+## 同步提交和异步提交是什么
+1. 同步提交：消费者在消费完一批消息后会向broker提交这些消息的offset，然后等待broker的成功响应。若在等待超时之前收到了成功响应，则继续读取下一批消息进行消费（从ACK中获取nextBeginOffset）。若没有收到响应，则会重新提交，直到获取到响应。而在这个等待过程中，消费者是阻塞的。其严重影响了消费者的吞吐量。
+2. 异步提交：消费者在消费完一批消息后向broker提交offset，但无需等待Broker的成功响应，可以继续读取并消费下一批消息。这种方式增加了消费者的吞吐量。但需要注意，broker在收到提交的offset后，还是会向消费者进行响应的。可能还没有收到ACK，此时Consumer会从Broker中直接获取nextBeginOffset。
+
+
+## 消费者是如何从最开始持续消费消息的
+在Consumer启动后，其要消费的第一条消息的起始位置常用的有三种，这三种位置可以通过枚举类型常量设置。这个枚举类型为ConsumeFromWhere。
+1. CONSUME_FROM_LAST_OFFSET：从queue的当前最后一条消息开始消费
+2. CONSUME_FROM_FIRST_OFFSET：从queue的第一条消息开始消费
+3. CONSUME_FROM_TIMESTAMP：从指定的具体时间戳位置的消息开始消费。这个具体时间戳是通过另外一个语句指定的 。
+   当消费完一批消息后，Consumer会提交其消费进度offset给Broker，Broker在收到消费进度后会将其更新到配置文件中。然后向该Consumer进行ACK，
+   而ACK内容中包含三项数据：当前消费队列的最小offset、最大offset、及下次消费的起始offset。
+
+## rocketmq支持几种消息类型
+1. 普通消息
+2. 顺序消息
+3. 延时消息
+4. 事务消息
+
+## 消息发送的分类包含什么
+1. 同步发送消息：同步发送消息是指，Producer发出⼀条消息后，会在收到MQ返回的ACK之后才发下⼀条消息。该方式的消息可靠性最高，但消息发送效率太低。
+2. 异步发送消息：异步发送消息是指，Producer发出消息后无需等待MQ返回ACK，直接发送下⼀条消息。该方式的消息可靠性可以得到保障，消息发送效率也可以。
+3. 单向发送消息：单向发送消息是指，Producer仅负责发送消息，不等待、不处理MQ的ACK。该发送方式时MQ也不返回ACK。该方式的消息发送效率最高，但消息可靠性较差。
+
+## 消息发送的状态包含什么
+1. 发送成功
+2. 刷盘超时。当Broker设置的刷盘策略为同步刷盘时才可能出现这种异常状态。异步刷盘不会出现
+3. Slave同步超时。当Broker集群设置的Master-Slave的复制方式为同步复制时才可能出现这种异常状态。异步复制不会出现
+4. 没有可用的Slave。当Broker集群设置为Master-Slave的复制方式为同步复制时才可能出现这种异常状态。异步复制不会出现
+
+## 什么是顺序消息
+1. 顺序消息指的是，严格按照消息的发送顺序进行消费的消息，先进先出
+2. 默认情况下生产者会把消息以轮询方式发送到不同的Queue分区队列；而消费消息时会从多个Queue上拉取消息，这种情况下的发送和消费是不能保证顺序的。如果将消息仅发送到同一个Queue中，消费时也只从这个Queue上拉取消息，就严格保证了消息的顺序性。
+
+## 为什么需要顺序消息
+1. 比如说订单，订单中有订单状态。比如说未支付和已支付两种状态吧。如果采用普通消息的方式，那么未支付状态的消息可能被放到了队列A中。已支付状态的消息可能被发送到队列B中。如果消费B队列的消费者可能比消费A队列的消费者快。那么程序就会先读到已支付，再会读到未支付。如果程序没有做幂等处理的话，就可能会有问题。如果想要保证对同一个订单的状态是顺序的，就需要使用顺序消息了。
+2. 针对需要有序性的情况，可以对于相同订单号的消息，通过一定的策略，将其放置在一个Queue中，然后消费者再采用一定的策略（例如，一个线程独立处理一个queue，保证处理消息的顺序性），能够保证消费的顺序性。
+
+## 有序性分类有哪些
+根据有序范围的不同，RocketMQ可以严格地保证两种消息的有序性：分区有序与全局有序。
+1. 全局有序：当发送和消费参与的Queue只有一个时所保证的有序是整个Topic中消息的顺序， 称为全局有序。
+2. 分区有序：如果有多个Queue参与，其仅可保证在该Queue分区队列上的消息顺序，则称为分区有序。
+
+## 如何实现Queue的选择？
+1. 在定义Producer时我们可以指定消息队列选择器，而这个选择器是我们自己实现了MessageQueueSelector接口定义的。
+2. 在定义选择器的选择算法时，一般需要使用选择key。这个选择key可以是消息key也可以是其它数据。但无论谁做选择key，都不能重复，都是唯一的。
+3. 一般性的选择算法是，让选择key（或其hash值）与该Topic所包含的Queue的数量取模，其结果即为选择出的Queue的QueueId。
+
+## 什么是延时消息
+1. 当消息写入到Broker后，在指定的时长后才可被消费处理的消息，称为延时消息。
+2. 延时消息的延迟时长不支持随意时长的延迟，是通过特定的延迟等级来指定的。如果需要自定义的延时等级，可以通过在broker加载的配置中新增如下配置（例如下面增加了1
+   天这个等级1d）。配置文件在RocketMQ安装目录下的conf目录中。
+3. Producer将消息发送到Broker后，Broker会首先将消息写入到commitlog文件，然后需要将其分发到相应的consumequeue。不过，在分发之前，系统会先判断消息中是否带有延时等级。若没有，则直接正
+   常分发；若有则需要经历一个复杂的过程：
+- 修改消息的Topic为SCHEDULE_TOPIC_XXXX
+- 根据延时等级，在consumequeue目录中SCHEDULE_TOPIC_XXXX主题下创建出相应的queueId目录与consumequeue文件（如果没有这些目录与文件的话）。
+- 修改消息内容，增加投递时间。投递时间 = 消息存储时间 + 延时等级时间。
+- 将消息索引写入到SCHEDULE_TOPIC_XXXX主题下相应的consumequeue中
+4. Broker内部有⼀个延迟消息服务类ScheuleMessageService，其会消费SCHEDULE_TOPIC_XXXX中的消息，即按照每条消息的投递时间，将延时消息投递到⽬标Topic中。不过，在投递之前会从commitlog
+   中将原来写入的消息再次读出，并将其原来的延时等级设置为0，即原消息变为了一条不延迟的普通消息。然后再次将消息投递到目标Topic中。
+
+## rocketmq是怎么检测延时消息到期了的
+ScheuleMessageService在Broker启动时，会创建并启动一个定时器TImer，用于执行相应的定时任务。系统会根据延时等级的个数，定义相应数量的TimerTask，每个TimerTask负责一个延迟
+等级消息的消费与投递。每个TimerTask都会检测相应Queue队列的第一条消息是否到期。若第一条消息未到期，则后面的所有消息更不会到期（消息是按照投递时间排序的）；若第一条消息到期了，则将该消息投递到目标Topic，即消费该消息
+
+## SCHEDULE_TOPIC_XXXX目录中各个延时等级Queue中的消息是如何排序的？
+是按照消息投递时间排序的。一个Broker中同一等级的所有延时消息会被写入到consumequeue目录中SCHEDULE_TOPIC_XXXX目录下相同Queue中。即一个Queue中消息投递时间的延迟等
+级时间是相同的。那么投递时间就取决于于消息存储时间了。即按照消息被发送到Broker的时间进行排序的。
+
+## 说一下批量发送消息
+1. 发送限制：生产者进行消息发送时可以一次发送多条消息，这可以大大提升Producer的发送效率。不过要注意：
+- 批量发送的消息必须具有相同的Topic
+- 批量发送的消息必须具有相同的刷盘策略
+- 批量发送的消息不能是延时消息与事务消息
+2. 批量发送大小：默认情况下，一批发送的消息总大小不能超过4MB字节。如果想超出该值，有两种解决方案：
+- 将批量消息进行拆分，拆分为若干不大于4M的消息集合分多次批量发送
+- 在Producer端与Broker端修改属性。Producer端需要在发送之前设置Producer的maxMessageSize属性。Broker端需要修改其加载的配置文件中的maxMessageSize属性。
+
+## 说一下批量消费消息
+Consumer的MessageListenerConcurrently监听接口的consumeMessage()方法的第一个参数为消息列表，但默认情况下每次只能消费一条消息。若要使其一次可以消费多条消息，则可以通过修改
+Consumer的consumeMessageBatchMaxSize属性来指定。不过，该值不能超过32。因为默认情况下消费者每次可以拉取的消息最多是32条。若要修改一次拉取的最大值，则可通过修改Consumer的
+pullBatchSize属性来指定。
+
+## Consumer的pullBatchSize属性与consumeMessageBatchMaxSize属性是否设置的越大越好
+不是。
+1. pullBatchSize值设置的越大，Consumer每拉取一次需要的时间就会越长，且在网络上传输出现问题的可能性就越高。若在拉取过程中若出现了问题，那么本批次所有消息都需要全部重新拉取。
+2. consumeMessageBatchMaxSize值设置的越大，Consumer的消息并发消费能力越低，且这批被消费的消息具有相同的消费结果。因为consumeMessageBatchMaxSize指定的一批消息只会使用一个线程进行处理，且在处理过程中只要有一个消息处理异常，则这批消息需要全部重新再次消费处理。
+
+## 说一下消息过滤
+消息者在进行消息订阅时，除了可以指定要订阅消息的Topic外，还可以对指定Topic中的消息根据指定条件进行过滤，即可以订阅比Topic更加细粒度的消息类型。对于指定Topic消息的过滤有两种过滤方式：Tag过滤与SQL过滤。
+1. Tag过滤：通过consumer的subscribe()方法指定要订阅消息的Tag。如果订阅多个Tag的消息，Tag间使用或运算符(双竖线||)连接。
+2. SQL过滤：SQL过滤是一种通过特定表达式对事先埋入到消息中的用户属性进行筛选过滤的方式。通过SQL过滤，可以实现对消息的复杂过滤。不过，只有使用PUSH模式的消费者才能使用SQL过滤。
+   默认情况下Broker没有开启消息的SQL过滤功能，需要在Broker加载的配置文件中配置开启。
+
 
 ## 什么是Rebalance机制
 1. Rebalance就是 再均衡的意思，指的是，将⼀个Topic下的多个Queue在同⼀个Consumer Group中的多个Consumer间进行重新分配的过程。
@@ -228,43 +297,13 @@ Kafka中的Rebalance是由Consumer Leader完成的。而RocketMQ中的Rebalance�
 这个Leader根据自己本身组情况完成Partition分区的再分配。这个再分配结果会上报给Coordinator，并由Coordinator同步给Group中的所有Consumer实例。
 
 
-## 说一下 至少一次原则
-RocketMQ有一个原则：每条消息必须要被成功消费一次。Consumer在消费完消息后会向其消费进度记录器提交其消费消息的offset，
-offset被成功记录到记录器中，那么这条消费就被成功消费了。
-
-## 那消息一直没被消费岂不是就违反至少一次原则了？？？？
-
-## 什么是消费进度记录器
-1. 对于广播消费模式来说，Consumer本身就是消费进度记录器。
-2. 对于集群消费模式来说，Broker是消费进度记录器。
-
-## 订阅关系的一致性。 ？？？？为啥？不一样为什么会出现问题
+## 订阅关系的一致性。 
 订阅关系的一致性指的是，同一个消费者组（Group ID相同）下所有Consumer实例所订阅的Topic与Tag及对消息的处理逻辑必须完全一致。否则，消息消费的逻辑就会混乱，甚至导致消息丢失。
 
-## 说一下offset的管理
-消费进度offset是用来记录每个Queue的不同消费组的消费进度的。根据消费进度记录器的不同，可以分为两种模式：本地模式和远程模式。
->1. offset本地管理模式
->- 当消费模式为广播消费时，offset使用本地模式存储。因为每条消息会被所有的消费者消费，每个消费者管理自己的消费进度，各个消费者之间不存在消费进度的交集。
->- Consumer在广播消费模式下offset相关数据以json的形式持久化到Consumer本地磁盘文件中，默认文件路径为当前用户主目录下的.rocketmq_offsets/${clientId}/${group}/Offsets.json 。其中${clientId}为当前消费者id，默认为ip@DEFAULT；${group}为消费者组名称。
->2. offset远程管理模式
->- 当消费模式为集群消费时，offset使用远程模式管理。因为所有Cosnumer实例对消息采用的是均衡消费，所有Consumer共享Queue的消费进度。
->- Consumer在集群消费模式下offset相关数据以json的形式持久化到Broker磁盘文件中，文件路径为当前用户主目录下的store/config/consumerOffset.json 。
->- Broker启动时会加载这个文件，当发生Rebalance时，新的Consumer会从这个文件的记录中中获取到相应的数据来继续消费。集群模式下offset采用远程管理模式，主要是为了保证Rebalance机制
-
-## 消费者是如何从最开始持续消费消息的
-在Consumer启动后，其要消费的第一条消息的起始位置常用的有三种，这三种位置可以通过枚举类型常量设置。这个枚举类型为ConsumeFromWhere。
-1. CONSUME_FROM_LAST_OFFSET：从queue的当前最后一条消息开始消费
-2. CONSUME_FROM_FIRST_OFFSET：从queue的第一条消息开始消费
-3. CONSUME_FROM_TIMESTAMP：从指定的具体时间戳位置的消息开始消费。这个具体时间戳是通过另外一个语句指定的 。
-当消费完一批消息后，Consumer会提交其消费进度offset给Broker，Broker在收到消费进度后会将其更新到consumerOffset.json文件中。然后向该Consumer进行ACK， 
-而ACK内容中包含三项数据：当前消费队列的最小offset、最大offset、及下次消费的起始offset。
 
 ## 说一下重试队列
 当rocketMQ对消息的消费出现异常时，会将发生异常的消息的offset提交到Broker中的重试队列。系统在发生消息消费异常时会为当前的topic@group创建一个重试队列，该队列以%RETRY%开头，到达重试时间后进行消费重试。
 
-## 同步提交和异步提交是什么
-1. 同步提交：消费者在消费完一批消息后会向broker提交这些消息的offset，然后等待broker的成功响应。若在等待超时之前收到了成功响应，则继续读取下一批消息进行消费（从ACK中获取nextBeginOffset）。若没有收到响应，则会重新提交，直到获取到响应。而在这个等待过程中，消费者是阻塞的。其严重影响了消费者的吞吐量。
-2. 异步提交：消费者在消费完一批消息后向broker提交offset，但无需等待Broker的成功响应，可以继续读取并消费下一批消息。这种方式增加了消费者的吞吐量。但需要注意，broker在收到提交的offset后，还是会向消费者进行响应的。可能还没有收到ACK，此时Consumer会从Broker中直接获取nextBeginOffset。
 
 ## 什么是消费幂等
 当出现消费者对某条消息重复消费的情况时，重复消费的结果与消费一次的结果是相同的，并且多次消费并未对业务系统产生任何负面影响，那么这个消费过程就是消费幂等的。尤其在网络不稳定的情况下，消息很有可能会出现重复发送或重复消费。如果重复的
@@ -333,86 +372,6 @@ offset被成功记录到记录器中，那么这条消费就被成功消费了�
 - 磁盘占用率达到清理警戒线（默认85%）后，开始按照设定好的规则清理文件，无论是否过期。默认会从最老的文件开始清理
 - 磁盘占用率达到系统危险警戒线（默认90%）后，Broker将拒绝消息写入
 
-## rocketmq支持几种消息类型
-1. 普通消息
-2. 顺序消息
-3. 延时消息
-4. 事务消息
-
-## 消息发送的分类包含什么
-1. 同步发送消息：同步发送消息是指，Producer发出⼀条消息后，会在收到MQ返回的ACK之后才发下⼀条消息。该方式的消息可靠性最高，但消息发送效率太低。
-2. 异步发送消息：异步发送消息是指，Producer发出消息后无需等待MQ返回ACK，直接发送下⼀条消息。该方式的消息可靠性可以得到保障，消息发送效率也可以。
-3. 单向发送消息：单向发送消息是指，Producer仅负责发送消息，不等待、不处理MQ的ACK。该发送方式时MQ也不返回ACK。该方式的消息发送效率最高，但消息可靠性较差。
-
-## 消息发送的状态包含什么
-1. 发送成功
-2. 刷盘超时。当Broker设置的刷盘策略为同步刷盘时才可能出现这种异常状态。异步刷盘不会出现
-3. Slave同步超时。当Broker集群设置的Master-Slave的复制方式为同步复制时才可能出现这种异常状态。异步复制不会出现
-4. 没有可用的Slave。当Broker集群设置为Master-Slave的复制方式为同步复制时才可能出现这种异常状态。异步复制不会出现
-
-## 什么是顺序消息
-1. 顺序消息指的是，严格按照消息的发送顺序进行消费的消息，先进先出
-2. 默认情况下生产者会把消息以轮询方式发送到不同的Queue分区队列；而消费消息时会从多个Queue上拉取消息，这种情况下的发送和消费是不能保证顺序的。如果将消息仅发送到同一个Queue中，消费时也只从这个Queue上拉取消息，就严格保证了消息的顺序性。
-
-## 为什么需要顺序消息
-1. 比如说订单，订单中有订单状态。比如说未支付和已支付两种状态吧。如果采用普通消息的方式，那么未支付状态的消息可能被放到了队列A中。已支付状态的消息可能被发送到队列B中。如果消费B队列的消费者可能比消费A队列的消费者快。那么程序就会先读到已支付，再会读到未支付。如果程序没有做幂等处理的话，就可能会有问题。如果想要保证对同一个订单的状态是顺序的，就需要使用顺序消息了。
-2. 针对需要有序性的情况，可以对于相同订单号的消息，通过一定的策略，将其放置在一个Queue中，然后消费者再采用一定的策略（例如，一个线程独立处理一个queue，保证处理消息的顺序性），能够保证消费的顺序性。
-
-## 有序性分类有哪些
-根据有序范围的不同，RocketMQ可以严格地保证两种消息的有序性：分区有序与全局有序。
-1. 全局有序：当发送和消费参与的Queue只有一个时所保证的有序是整个Topic中消息的顺序， 称为全局有序。
-2. 分区有序：如果有多个Queue参与，其仅可保证在该Queue分区队列上的消息顺序，则称为分区有序。
-
-## 如何实现Queue的选择？
-1. 在定义Producer时我们可以指定消息队列选择器，而这个选择器是我们自己实现了MessageQueueSelector接口定义的。
-2. 在定义选择器的选择算法时，一般需要使用选择key。这个选择key可以是消息key也可以是其它数据。但无论谁做选择key，都不能重复，都是唯一的。
-3. 一般性的选择算法是，让选择key（或其hash值）与该Topic所包含的Queue的数量取模，其结果即为选择出的Queue的QueueId。
-
-## 什么是延时消息
-1. 当消息写入到Broker后，在指定的时长后才可被消费处理的消息，称为延时消息。
-2. 延时消息的延迟时长不支持随意时长的延迟，是通过特定的延迟等级来指定的。如果需要自定义的延时等级，可以通过在broker加载的配置中新增如下配置（例如下面增加了1
-天这个等级1d）。配置文件在RocketMQ安装目录下的conf目录中。
-3. Producer将消息发送到Broker后，Broker会首先将消息写入到commitlog文件，然后需要将其分发到相应的consumequeue。不过，在分发之前，系统会先判断消息中是否带有延时等级。若没有，则直接正
-常分发；若有则需要经历一个复杂的过程：
-- 修改消息的Topic为SCHEDULE_TOPIC_XXXX
-- 根据延时等级，在consumequeue目录中SCHEDULE_TOPIC_XXXX主题下创建出相应的queueId目录与consumequeue文件（如果没有这些目录与文件的话）。
-- 修改消息内容，增加投递时间。投递时间 = 消息存储时间 + 延时等级时间。
-- 将消息索引写入到SCHEDULE_TOPIC_XXXX主题下相应的consumequeue中
-4. Broker内部有⼀个延迟消息服务类ScheuleMessageService，其会消费SCHEDULE_TOPIC_XXXX中的消息，即按照每条消息的投递时间，将延时消息投递到⽬标Topic中。不过，在投递之前会从commitlog
-中将原来写入的消息再次读出，并将其原来的延时等级设置为0，即原消息变为了一条不延迟的普通消息。然后再次将消息投递到目标Topic中。
-
-## rocketmq是怎么检测延时消息到期了的
-ScheuleMessageService在Broker启动时，会创建并启动一个定时器TImer，用于执行相应的定时任务。系统会根据延时等级的个数，定义相应数量的TimerTask，每个TimerTask负责一个延迟
-等级消息的消费与投递。每个TimerTask都会检测相应Queue队列的第一条消息是否到期。若第一条消息未到期，则后面的所有消息更不会到期（消息是按照投递时间排序的）；若第一条消息到期了，则将该消息投递到目标Topic，即消费该消息
-
-## SCHEDULE_TOPIC_XXXX目录中各个延时等级Queue中的消息是如何排序的？
-是按照消息投递时间排序的。一个Broker中同一等级的所有延时消息会被写入到consumequeue目录中SCHEDULE_TOPIC_XXXX目录下相同Queue中。即一个Queue中消息投递时间的延迟等
-级时间是相同的。那么投递时间就取决于于消息存储时间了。即按照消息被发送到Broker的时间进行排序的。
-
-## 说一下批量发送消息
-1. 发送限制：生产者进行消息发送时可以一次发送多条消息，这可以大大提升Producer的发送效率。不过要注意：
-- 批量发送的消息必须具有相同的Topic
-- 批量发送的消息必须具有相同的刷盘策略
-- 批量发送的消息不能是延时消息与事务消息
-2. 批量发送大小：默认情况下，一批发送的消息总大小不能超过4MB字节。如果想超出该值，有两种解决方案：
-- 将批量消息进行拆分，拆分为若干不大于4M的消息集合分多次批量发送
-- 在Producer端与Broker端修改属性。Producer端需要在发送之前设置Producer的maxMessageSize属性。Broker端需要修改其加载的配置文件中的maxMessageSize属性。
-
-## 说一下批量消费消息
-Consumer的MessageListenerConcurrently监听接口的consumeMessage()方法的第一个参数为消息列表，但默认情况下每次只能消费一条消息。若要使其一次可以消费多条消息，则可以通过修改
-Consumer的consumeMessageBatchMaxSize属性来指定。不过，该值不能超过32。因为默认情况下消费者每次可以拉取的消息最多是32条。若要修改一次拉取的最大值，则可通过修改Consumer的
-pullBatchSize属性来指定。
-
-## Consumer的pullBatchSize属性与consumeMessageBatchMaxSize属性是否设置的越大越好
-不是。
-1. pullBatchSize值设置的越大，Consumer每拉取一次需要的时间就会越长，且在网络上传输出现问题的可能性就越高。若在拉取过程中若出现了问题，那么本批次所有消息都需要全部重新拉取。
-2. consumeMessageBatchMaxSize值设置的越大，Consumer的消息并发消费能力越低，且这批被消费的消息具有相同的消费结果。因为consumeMessageBatchMaxSize指定的一批消息只会使用一个线程进行处理，且在处理过程中只要有一个消息处理异常，则这批消息需要全部重新再次消费处理。
-
-## 说一下消息过滤
-消息者在进行消息订阅时，除了可以指定要订阅消息的Topic外，还可以对指定Topic中的消息根据指定条件进行过滤，即可以订阅比Topic更加细粒度的消息类型。对于指定Topic消息的过滤有两种过滤方式：Tag过滤与SQL过滤。
-1. Tag过滤：通过consumer的subscribe()方法指定要订阅消息的Tag。如果订阅多个Tag的消息，Tag间使用或运算符(双竖线||)连接。
-2. SQL过滤：SQL过滤是一种通过特定表达式对事先埋入到消息中的用户属性进行筛选过滤的方式。通过SQL过滤，可以实现对消息的复杂过滤。不过，只有使用PUSH模式的消费者才能使用SQL过滤。
-默认情况下Broker没有开启消息的SQL过滤功能，需要在Broker加载的配置文件中配置开启。
 
 ## 说一下消息发送重试机制
 Producer对发送失败的消息进行重新发送的机制，称为消息发送重试机制，也称为消息重投机制。对于消息重投，需要注意以下几点：
@@ -464,5 +423,15 @@ Producer对发送失败的消息进行重新发送的机制，称为消息发送
 标Broker是从该Set集合中选择的。再定义一个定时任务，定期从Map集合中将长期未发生发送异常的Broker清理出去，并添加到Set集合。
 2. 为Producer中的Broker实例添加一个标识，例如是一个AtomicBoolean属性。只要该Broker上发生过发送异常，就将其置为true。选择目标Broker就是选择该属性值为false的Broker。再定义一个定时任务，定期将Broker的该属性置为false。
 3. 为Producer中的Broker实例添加一个标识，例如是一个AtomicLong属性。只要该Broker上发生过发送异常，就使其值增一。选择目标Broker就是选择该属性值最小的Broker。若该值相同，采用轮询方式选择。
+
+## rocketmq和kafka的对比
+RocketMQ的很多思想来源于Kafka，其中commitlog与consumequeue就是。RocketMQ中的commitlog目录与consumequeue的结合就类似于Kafka中的partition分区目录。
+mappedFile文件就类似于Kafka中的segment段。
+>1. Kafka中的Topic的消息被分割为一个或多个partition。partition是一个物理概念，对应到系统上就是topic目录下的一个或多个目录。每个partition中包含的文件称为segment，是具体存放消息
+    的文件。
+>2. Kafka中消息存放的目录结构是：topic目录下有partition目录，partition目录下有segment文件
+>3. Kafka中没有二级分类标签Tag这个概念
+>4. Kafka中无需索引文件。因为生产者是将消息直接写在了partition中的，消费者也是直接从partition中读取数据的
+
 
 ## 是否可以从broker的slave节点消费数据，有什么优缺点
