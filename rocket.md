@@ -36,7 +36,7 @@ RocketMQ中的消息存储在本地文件系统中，核心文件包括
 
 
 ## 说一下indexFile
-1. indexFile文件存储在的index目录里，它的结构类似HashMap，hash冲突采用的是链表方式解决，采用的是头插法。可以通过MessageKey的哈希值映射到CommitLog的物理偏移量。
+1. indexFile文件存储在的index目录里，是全局索引，没有按照topic划分。它的结构类似HashMap，hash冲突采用的是链表方式解决，采用的是头插法。可以通过MessageKey的哈希值映射到CommitLog的物理偏移量。
 2. indexFile文件名是一个时间戳，是当前文件创建的时间。通过时间戳和key能够定位到我们要查询的消息。之所以这样命名是因为一个indexFile写完一个会继续写下一个，仅仅一个key无法定位到具体的indexFile，时间范围就为了更精确的定位到具体的indexFile。
 
 ## indexFile文件是什么时候创建的
@@ -400,4 +400,8 @@ mappedFile文件就类似于Kafka中的segment段。
 >2. Kafka中消息存放的目录结构是：topic目录下有partition目录，partition目录下有segment文件
 >3. Kafka中没有二级分类标签Tag这个概念
 >4. Kafka中无需索引文件。因为生产者是将消息直接写在了partition中的，消费者也是直接从partition中读取数据的
+
+
+## rocketmq的ack
+同步发送、异步发送、单向消息
 
