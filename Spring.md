@@ -1,29 +1,80 @@
 ## 介绍一下Spring的IOC
 IOC（inversion of control）是控制反转的意思。
-在传统的程序设计中，创建对象都是自己控制的，一个对象需要依赖其他对象，直接new一个对象出来。
+传统的创建对象方式是我们自己控制的，如果一个对象需要依赖其他对象，手动new一个对象出来。
 而在IOC 中，控制关系发生了反转。把对象生命周期的控制权转移到了Spring容器中，容器负责创建和管理对象，在需要的时候把它们注入到程序中。
 
-IoC（Inversion of Control:控制反转） 将原本在程序中手动创建对象的控制权，交由 Spring 框架来管理。
-
-为什么叫控制反转？
-控制：指的是对象创建（实例化、管理）的权力
-反转：控制权交给外部环境（Spring 框架、IoC 容器）
-
 ## 依赖注入（DI）是什么
-指的是容器在实例化对象的时候把它依赖的类注入给它。有的说法 IOC 和 DI 是一回事，有的说法是 IOC 是思想，DI 是 IOC 的实现。
+指的是容器在实例化对象的时候把它依赖的类注入给它。有的说法 IOC 和 DI 是一回事，IOC 是思想，DI 是 IOC 的实现。
 
 ## 为什么要使用 IOC 呢？
-最主要的是两个字解耦，硬编码会造成对象间的过度耦合，使用 IOC 之后，我们可以不用关心对象间的依赖，专心开发应用就行。
+主要目的是为了解耦，硬编码会造成对象间的过度耦合，使用 IOC 之后，我们可以不用关心对象间的依赖，专心开发应用就行。
 
 ## 依赖注入的方式有几种
 有三种，分别是构造器、setter方法、属性注入。分别在对应的字段或者方法上加注解就可以了。
 
+
+## Spring的List和Map自动注入
+1. 痛点：同一个业务接口有多个实现类。比如支付模块，有支付宝、微信、银联等多种渠道。 以前的代码里，我们通常会写大量的 if-else 或者 switch-case 来判断用户选择了哪个渠道，然后去 new 对应的对象。 
+这种写法不仅代码臃肿，而且每次接入一个新的支付渠道，我都得去改核心业务代码，风险很大。
+2. 解决方案：为了解决这个问题，Spring利用了集合注入特性来解决这个问题。我定义一个统一的支付接口，然后让所有的支付渠道类（如 AliPayService、WeChatPayService）都实现这个接口，并注册为 Spring Bean。
+然后在调用方中直接注入一个List<Interface>或者Map<String,Interface>，在对应的字段上加上@Autowired注解就可以了。
+3. 核心原理：Spring发现我们要注入的是一个 Map<String,Interface>或者是List<Interface>的时候，它会自动扫描容器中所有该接口的实现类。对于Map会把Bean的名字作为Map的key，把Bean实例作为Map的value。
+对于List，会把所有的实现类打包成一个列表注入。
+4. 收益：这样一来，我的业务代码就变得非常干净。 当用户发起支付时，我只需要根据前端传来的标识（比如 'aliPay'），直接从 Map 中 get('aliPay') 就能拿到对应的服务实例，就不用if-else了。
+当有新的支付渠道介入，只需要在新增一个实现类并加上 @Service 注解即可，不需要修改任何原有的调用逻辑。如果业务需要用 Enum 或 Integer 做 Key，我通常的做法是，在 @PostConstruct 里做一次二次封装，手动转换一次。
+
+## 如果注入 List，顺序是随机的吗？怎么控制顺序
+默认顺序是不确定的，可能跟加载顺序有关。如果业务对顺序敏感（比如责任链模式），我会在实现类上添加 @Order 注解，或者实现 Ordered 接口，Spring 注入 List 时就会自动按这个顺序排列。
+
+## Map 的 Key 只能是 Bean 的名字吗？如果是枚举怎么办
+是的，Spring 自动注入 Map 时，Key 默认就是String类型的 Bean Name。如果你想用自定义的枚举（Enum）作为 Key，需要自己在 @PostConstruct 里做一次二次封装，手动把 Map 转换一次。
+
+
 ## 为什么Spring不建议使用基于字段的依赖注入
+在实践比较推荐使用构造器注入，使用字段注入的方式可能会带来空指针风险。
+1. 构造器注入能保证对象在被 new 出来的时候就是‘完全初始化’的状态。如果使用字段注入，对象创建后可能出现依赖还未注入的情况，调用方可能会报空指针异常。
+2. 通过构造器注入，可以把字段声明成final修饰的，防止对象引用被修改。而通过字段注入的话，字段就不能声明成final的了。
+3. 单一职责问题：就是一个类只能做一件功能。使用字段注入的话，随着业务的迭代，字段越来越多，我们是很难发现已经中违背了单一职责原则。
+4. 单元测试不方便，如果使用字段注入，写单元测试的时候就要通过反射或者启动Spring容器才能注入字段，让代码变的复杂。
+
+## 构造器注入如果有循环依赖怎么办
+构造器注入在遇到循环依赖时，Spring 启动会直接抛出异常，这样就暴露了我们的设计问题。可以通过重构代码解决，打破循环。如果实在没法修改，可以通过@Lazy注解来延迟加载其中一个Bean。
+
+## 什么是Spring的循环依赖问题
+循环依赖是指两个或多个bean之间相互依赖，形成了一个闭环。导致容器在创建bean的时候不能确定初始化顺序，导致初始化失败。
+1. 对于字段或者Setter注入方式造成的循环依赖，Spring可以通过三级缓存解决
+2. 对于构造器造成的循环依赖，Spring只能通过@Lazy注解或者优化代码的方式来解决。
+3. 发生循环依赖，说明代码的耦合度过高，官方认为循环依赖是一种糟糕的设计，所以在SpringBoot 2.6以前，是默认支持循环依赖的，但是在 SpringBoot 2.6 开始，默认已经不开启对循环依赖的支持了，
+需要通过配置开启。或者对于局部的循环依赖，可以@Lazy注解来解决。当然，最根本的办法还是要重构代码，消除循环依赖。
+
+## 什么是Spring的三级缓存
+Spring的三级缓存是用来解决在单例模式下的通过setter或者字段注入的方式产生的循环依赖问题的。通过构造器注入的循环依赖，三级缓存是解决不了的。
+1. ‌创建A对象:Spring开始创建对象A,在A对象的创建过程中，它需要依赖B 对象，由于B对象还没有创建，Spring会把用于创建A对象的工厂对象放入三级缓存中。
+2. 创建B对象：Spring开始创建B对象，在B对象的创建过程中，它需要依赖A对象，Spring检查三级缓存，找到用于创建A对象的工厂对象，使用这个工厂对象创建一个A对象的早期引用，并把它放入到二级缓存中。B对象现在可以使用这个早期引用来完成自己的初始化。
+3. ‌完成A和B对象的初始化‌: 一旦B对象完成初始化，它会被放入一级缓存中。A对象接着完成它的初始化过程，此时它可以访问到完整的B对象实例，然后也被放入一级缓存中。
+4. Spring 通过三级缓存解决循环依赖的核心逻辑是：在 Bean 实例化之后、属性注入之前，将它的工厂对象放入三级缓存提前暴露。
+当发生循环依赖时，被依赖方可以通过三级缓存拿到这个早期对象（如果是代理对象则提前生成），从而完成依赖注入，打破死循环。
+
+## 为什么构造器注入无法解决循环依赖
+Spring通过三级缓存解决循环依赖，其核心是在Bean实例化后、属性注入前通过三级缓存暴露早期引用，来打破循环依赖。但构造器注入要求依赖的对象必须在实例化前就解决，而实例化没有完成就不能提前暴露引用，缓存机制用不上。‌
+
+## 为什么原型模式不能解决循环依赖的问题
+因为原型模式的对象不使用单例缓存，每次请求都创建新实例，不能通过缓存共享引用。如果两个原型模式的对象相互依赖，Spring在启动的时候就会直接抛出异常。
+
+## 为什么需要三级缓存？只有二级行不行？
+如果没有 AOP，只有二级缓存确实够用了。但是， 如果 A 被 AOP 代理了，比如有事务注解，那么 B 注入的应该是 A 的代理对象，而不是 A 的原始对象。
+Spring是在Bean生命周期的最后一步才创建代理对象的，如果在 A 刚实例化，还没有初始化完成就直接把它放入二级缓存，那么 B 拿到的是 A 的原始对象，而不是 A 的代理对象。
+三级缓存存储的是一个Factory，当 B 需要 A 时，调用这个 Factory，Factory内部会判断，如果 A 需要代理，就提前创建代理对象返回给 B，并把这个代理对象放入二级缓存。
+三级缓存的主要目的，就是在循环依赖发生时，能够打破 Bean 的生命周期，提前把 AOP 代理对象生成出来，保证 B 拿到的是正确的代理对象。
+
+## @Lazy能解决循环依赖问题吗
+可以。 Spring 创建 A 时，发现它依赖 B，但 B 被标记为 @Lazy。那么不会立即初始化 B，而是注入一个 B 的代理对象。等到A第一次真正调用B的方法的时候，代理对象才会触发 B 的实际初始化。
+这个时候B 初始化的时候再去注入 A，由于 A 已经存在，循环依赖被解开。
 
 ## Autowired和Resource的关系
 1. 支持方不同
 - Autowired是Spring提供的自动注入注解，只有Spring容器会支持。
-- Resource是JDK官方提供的自动注入注解（JSR-250）。它等于说是一个标准或者约定，所有的IOC容器都会支持这个注解。
+- Resource是JDK官方提供的自动注入注解（JSR-250）。它是一个标准或者约定，所有的IOC容器都会支持这个注解。
 2. byName和byType匹配顺序不同
 - Autowired在获取bean的时候，先是byType的方式，再是byName的方式。
 - Resource在获取bean的时候，和Autowired恰好相反，先是byName方式，然后再是byType方式。
@@ -34,167 +85,144 @@ IoC（Inversion of Control:控制反转） 将原本在程序中手动创建对�
 - Autowire可以通过 required = false属性设置依赖bean可以不必须存在。如果找不到要注入 Bean 时会注入 null，不报错。
 - Resource没有直接的 required属性。用它注入的Bean必须存在。如果找不到匹配的 Bean，会抛出异常。
 
-
-@Autowired 属于 Spring 内置的注解，默认的注入方式为byType（根据类型进行匹配），也就是说会优先根据接口类型去匹配并注入 Bean （接口的实现类）。 当一个接口存在多个实现类的话，byType这种方式就无法正确注入对象了，因为这个时候 Spring 会同时找到多个满足条件的选择，默认情况下它自己不知道选择哪一个。这种情况下，注入方式会变为 byName（根据名称进行匹配），这个名称通常就是类名（首字母小写）。
-通过 @Qualifier 注解可以来显式指定名称而不是依赖变量的名称。
-
-@Resource属于 JDK 提供的注解，默认注入方式为 byName。如果无法通过名称匹配到对应的 Bean 的话，注入方式会变为byType。
-@Resource 有两个比较常用的属性：name（名称）、type（类型）。如果仅指定 name 属性则注入方式为byName，如果仅指定type属性则注入方式为byType，如果同时指定name 和type属性（不建议这么做）则注入方式为byType+byName。
-
 ## Spring Bean的生命周期是怎么样的
-实例化：Spring容器根据配置文件或注解实例化Bean对象。
-属性注入：Spring将依赖（通过构造器、setter方法或字段注入）注入到Bean实例中。
-初始化前的扩展机制：如果Bean实现了BeanNameAware等aware接口，则执行aware注入。
-初始化前（BeanPostProcessor）：在Bean初始化之前，可以通过BeanPostProcessor接口对Bean进行一些额外的处理。
-初始化：调用InitializingBean接口的afterPropertiesSet方法或通过init-method属性指定的初始化方法。
-初始化后（BeanPostProcessor）：在Bean初始化后，可以通过BeanPostProcessor进行进一步的处理。
-使用Bean：Bean已经初始化完成，可以被容器中的其他Bean使用。
-销毁：当容器关闭时，Spring调用DisposableBean接口的destroyO方法或通过destroy-method属性指定的销毁方法。
+1. ‌实例化：容器通过反射调用 Bean 的构造函数，这个时候对象已经被创建出来了，内存分配了，但属性都是空的
+2. 属性赋值：容器解析依赖注入（字段注入，Setter方法注入）并为Bean中的属性设置值，
+3. 初始化
+- 初始化扩展：Aware 接口回调，检查 Bean 是否实现了各种 Aware 接口。如果实现了，Spring 就把相应的资源传给它。让 Bean 能获取容器的信息。
+- 初始化前（BeanPostProcessor-Before）：在Bean初始化之前，通过BeanPostProcessor接口对Bean进行一些前置处理，@PostConstruct注解就是在这里处理的。
+- 初始化：调用InitializingBean接口的afterPropertiesSet方法或通过init-method属性指定的初始化方法。
+- 初始化后：（BeanPostProcessor-After）：如果这个 Bean 需要被代理，比如AOP动态代理就是在这里完成的，Spring 会在这里将原始 Bean 替换为代理对象。
+4. 使用Bean：Bean已经初始化完成，可以被容器中的其他Bean使用。
+5. 销毁：当容器关闭时，执行销毁逻辑
+>- @PreDestroy 注解方法
+>- DisposableBean.destroy() 接口方法
+>- 自定义 destroy-method
+
+## BeanPostProcessor有什么用
+相当于是一个对象创建的拦截器，用来进行对象扩展，用来在对象初始化前和初始化后做一些操作。比如@PostConstruct和AOP代理对象的生成都是在这里完成的。
+
+## 实例化（Instantiation）和初始化（Initialization）有什么区别？
+- 实例化是“把对象 new 出来”，分配内存，此时属性是空的。
+- 初始化是“执行业务上的启动逻辑”，比如加载配置、连接数据库、预热缓存等，此时属性已经注入完毕。
 
 
-Bean的生命周期从Spring容器启动开始，首先根据配置或注解扫描获取Bean的定义信息，随后通过反射实例化对象并填充属性，完成依赖注入。
-如果Bean实现了诸如BeanNameAware等Aware接口，容器会在此阶段回调相关方法使其感知自身信息。接下来，
-BeanPostProcessor的postProcessBeforeInitialization方法被调用，执行初始化前的自定义逻辑，例如处理@PostConstruct注解的方法。
-随后容器触发初始化回调，包括InitializingBean接口的afterPropertiesSet方法或通过XML、注解定义的初始化方法。
-BeanPostProcessor的postProcessAfterInitialization在此之后执行，常见于生成AOP代理对象等增强处理。此时Bean已就绪，可被应用程序使用。
-当容器关闭时，销毁流程启动，依次执行@PreDestroy注解的方法、DisposableBean接口的destroy方法或配置的销毁方法，最终完成Bean的资源释放与生命周期终结。
+## 为什么 AOP 是在初始化后创建的？
+因为要保证 Bean 已经被完整地配置好了，也就是属性注入完了、初始化逻辑执行完了，是一个完全体，然后再给它包上一层代理。如果过早代理，代理对象里的原始对象可能还是个半成品。
+如果有循环依赖的话，AOP 会通过三级缓存提前发生，这是特殊情况。
 
-
-
-
+## @Transactional 是通过AOP实现的吗
+是的
 
 ## @PostConstruct、init-method和afterPropertiesSet执行顺序
-在Spring框架中，使用@PostConstruct、自定义的init-method方法，和InitializingBean接口和afterPropertiesSet方法都是用于在Bean初始化阶段执行特定方法的方式。他们的执行顺序是：构造函数>@PostConstruct > afterPropertiesSet > init-method
+他们的执行顺序是：构造函数>@PostConstruct > afterPropertiesSet > init-method
 
+## A和B对象都需要afterPropertiesSet才能用，但是A对象的afterPropertiesSet方法中调用了B对象的方法，但是B对象的afterPropertiesSet还没执行，导致B对象报空指针异常
+1. 在A中使用@DependsOn("beanB")注解强制排序，初始化A之前，B要先初始化完成
+2. 如果不想关心谁先谁后，可以实现SmartInitializingSingleton接口，在afterSingletonsInstantiated中调用。在这里容器中所有的Bean都已经初始化完成了。
+3. 改为构造器注入，Spring为了new A（B b），就必须先把B创建好，初始化好以后，才能拿到完整的B传递给A的构造函数。
 
-
-
-## Spring常用的注解
 
 ## 介绍一下Spring的AOP
 Spring 的 AOP（Aspect-Oriented Programming，面向切面编程）是 Spring 框架中的一项核心特性，用于将应用中的横切关注点与业务逻辑解耦。横切关注点通常指的是日志记录、安全控制、事务管理、性能监控等，它们往往会散落在多个业务模块中，造成代码冗余和维护困难。AOP 的核心思想是通过“切面”将这些公共逻辑从业务代码中抽离出来，并在程序运行时以动态代理或字节码增强的方式将其织入到目标对象的方法调用中。
+1. AOP是面向切面编程，它主要为了解决把一些公共的、和业务逻辑没有关系的代码从业务逻辑中抽象出来，比如日志记录，权限校验。像事务管理和全局异常处理都是AOP的思想体现。
+2. AOP主要涉及几个核心概念
+- 切面（Aspect）：就是我们要织入的代码逻辑类。
+- 切点（Pointcut）：定义了代码要织入到哪些方法上（通常用表达式匹配）。
+- 通知（Advice）：定义了代码在什么时候执行。比如方法执行前（@Before）、执行后（@After）、或者环绕执行（@Around）。环绕通知（@Around）是最强大的，因为它不仅能控制目标方法的执行，还能修改返回值和处理异常。
+3. Spring AOP 的底层实现，核心是动态代理，Spring 会为目标对象生成一个代理对象。我们在代码里拿到的 Bean，其实都是这个代理对象。它的代理实现主要有两种方式
+- JDK 动态代理：这是基于接口的。如果目标对象实现了接口，Spring 默认用这个
+- CGLIB 代理：这是基于继承的。如果目标对象没有接口，Spring 会通过 CGLIB 字节码技术生成一个子类作为代理。
+- 不过在 Spring Boot 2.x 之后，为了性能和方便，默认倾向于强制使用 CGLIB 了。
 
-
-## BeanFactory和FactoryBean的关系
-1. BeanFactory是Spring IoC容器的一个接口，用来获取Bean以及管理Bean的依赖注入和生命周期。
-2. FactoryBean是一个接口，用于定义一个工厂Bean，它可以产生某种类型的对象。当在Spring配置文件中定义一个Bean时，如果这个Bean实现了FactoryBean接口，那么Spring容器不直接返回这个Bean实例，而是返回FactoryBean#getObject()方法所返回的对象。
-
-BeanFactory是Spring框架的核心接口，作为IoC容器的基础，负责管理Bean的生命周期，包括创建、配置和装配对象。
-
-FactoryBean是一个特殊的Bean，可以在运行时根据特定条件或需求，通过getObject()方法动态控制Bean的实例化过程，在容器中通过名称前加&符号区分获取FactoryBean本身与其生产的对象。
-
-
-## Spring的事务传播机制有哪些
-Spring的事务规定了7种事务的传播级别，默认的传播机制是REQUIRED
-
-REQUIRED，如果不存在事务则开启一个事务，如果存在事务则加入之前的事务，总是只有一个事务在执行
-REQUIRES_NEW，每次执行新开一个事务，如果当前存在事务，则把当前事务挂起
-SUPPORTS，有事务则加入事务，没有事务则普通执行
-NOT_SUPPORTED，有事务则暂停该事务，没有则普通执行
-MANDATORY，强制有事务，没有事务则报异常
-NEVER，有事务则报异常
-NESTED，如果之前有事务，则创建嵌套事务，嵌套事务回滚不影响父事务，反之父事务影响嵌套事务
-
-
-PROPAGATION_REQUIRED（默认）
-如果当前存在事务，则加入该事务；否则新建一个事务。
-所有嵌套方法共享同一个事务，任一方法抛出异常会导致整个事务回滚。
-PROPAGATION_REQUIRES_NEW
-无论当前是否存在事务，都新建一个独立事务。
-内层事务与外层事务完全隔离，外层事务回滚不影响内层事务。
-PROPAGATION_NESTED
-如果当前存在事务，则在当前事务内嵌套一个子事务；否则创建新事务。
-子事务是父事务的一部分，但可以独立回滚。
-子事务回滚不影响父事务（需捕获异常），父事务回滚则子事务也会回滚。
-PROPAGATION_MANDATORY
-必须在一个已存在的事务中运行，否则抛出异常。
-PROPAGATION_SUPPORTS
-如果当前存在事务，则加入该事务；否则以非事务方式运行。
-PROPAGATION_NOT_SUPPORTED
-以非事务方式运行，如果当前存在事务则挂起。
-PROPAGATION_NEVER
-以非事务方式运行，如果当前存在事务则抛出异常。
-
-## Spring中用到了哪些设计模式 
-单例模式：Spring 的Bean 默认是单例模式，通过Spring 容器管理Bean的生命周期，保证每个Bean只被创建一次，并在整个应用程序中重用。
-工厂模式：Spring使用工厂模式通过BeanFactory和ApplicationContext创建并管理Bean对象。
-代理模式：SpringAOP基于动态代理技术，使用代理模式实现切面编程，提供了对AOP编程的支持。
-观察者模式：Spring中的事件机制基于观察者模式，通过ApplicationEventPublisher发布事件，由ApplicationListener监听事件，实现了对象间的松耦合。
-模板方法模式：Spring中的JdbcTemplate使用了模板方法模式，将一些固定的流程封装在父类中，子类只需实现一些抽象方法即可。
-策略模式：Spring中的Handlerlnterceptor和HandlerExecutionChain使用了策略模式，允许开发者自定义处理器拦截器，按照一定顺序执行。
-责任链模式：Spring中的过滤器和拦截器使用了责任链模式，多个过滤器和拦截器按照一定顺序执行，每个过滤器和拦截器可以拦并做出相应的处理
-
-## 什么是Spring的循环依赖问题
-在Spring框架中，循环依赖是指两个或多个bean之间相互依赖，形成了一个循环引用的情况。如果不加以处理，这种情况会导致应用程序启动失败。
-
-在Spring中，解决循环依赖的方式就是引入了三级缓存。
-在SpringBoot 2.6以前，是默认支持循环依赖的，但是在 SpringBoot 2.6 开始，默认已经不开启对循环依赖的支持了
-
-## 什么是Spring的三级缓存
-在Spring的BeanFactory体系中，BeanFactory是Spring IoC容器的基础接口，其DefaultSingletonBeanRegistry类实现了BeanFactory接口，并且维护了三级缓存：
-1. singletonObjects是一级缓存，存储的是完整创建好的单例bean对象。 在创建一个单例bean时，会先从singletonObjects中尝试获取该bean的实例，如果能够获取到，则直接返回该实例，否则继续创建该bean。
-2. earlySingletonObjects是二级缓存，存储的是尚未完全创建好的单例bean对象。 在创建单例bean时，如果发现该bean存在循环依赖，则会先创建该bean的"半成品"对象，并将"半成品"对象存储到earlySingletonObjects中。当循环依赖的bean创建完成后，Spring会将完整的bean实例对象存储到singletonObjects中，并将earlySingletonObjects中存储的代理对象替换为完整的bean实例对象。这样可以保证单例bean的创建过程不会出现循环依赖问题。
-3. singletonFactories是三级缓存，存储的是单例bean的创建工厂。 当一个单例bean被创建时，Spring会先将该bean的创建工厂存储到singletonFactories中，然后再执行创建工厂的getObject()方法，生成该bean的实例对象。在该bean被其他bean引用时，Spring会从singletonFactories中获取该bean的创建工厂，创建出该bean的实例对象，并将该bean的实例对象存储到singletonObjects中。
-
-## @Lazy能解决循环依赖问题吗
-在一定程度上是能解决的
-Spring 创建 A 时，发现它依赖 B，但 B 被标记为 @Lazy。
-不立即初始化 B，而是注入一个 B 的代理对象（由 Spring 动态生成）。
-当 A 的方法首次调用 b.xxx() 时，代理对象才会触发 B 的实际初始化。
-此时 B 初始化时再去注入 A，由于 A 已经存在，循环依赖被解开。
-
-## Spring事务失效可能是哪些原因
-1. @Transactional 应用在非 public 修饰的方法上
-> private方法，只会在当前对象中的其他方法中调用，也就是会进行对象的自调用，这种情况是用this调用的，并不会走到代理对象，而@Transactional是基于动态代理实现的，所以代理会失效。
-2. 同一个类中方法调用，导致@Transactional失效
-3. final、static方法
->- 由于AOP是通过创建代理对象来实现的，而无法对final方法进行子类化和覆盖，所以无法拦截这些方法。
->- 还有就是调用static方法，因为这类方法是属于这个类的，并不是对象的，所以无法被AOP。
-4. 异常被catch捕获导致@Transactional失效
-> 因为异常被捕获，所以就没办法基于异常进行rollback了，所以事务会失效。
-5. 事务中用了多线程
-> 如果是我们常用的@Transactional这种声明式事务的话，在多线程情况下是无法生效的。主要是因为@Transactional 的事务管理使用的是 ThreadLocal 机制来存储事务上下文，而 ThreadLocal 变量是线程隔离的，即每个线程都有自己的事务上下文副本。因此，在多线程环境下，Spring 的声明式事务会“失效”，即新线程中的操作不会被包含在原有的事务中。
-
-## SpringMVC是如何将不同的Request路由到不同Controller中的
-客户端请求：用户通过浏览器发送HTTP请求，所有请求都被DispatcherServlet接收。
-请求映射：DispatcherServlet根据配置的处理器映射器（HandlerMapping）查找与请求URL对应的控制器(Controller)。
-调用控制器方法：找到控制器后，DispatcherServlet将请求转发给对应的控制器方法进行处理。控制器方法处理业务逻辑后，通常返回一个ModelAndView对象，包含数据模型和视图名称。
-视图解析：DispatcherServlet根据控制器返回的视图名称，使用视图解析器（ViewResolver）将逻辑视图名称解析为实 际的视图（如JSP、Thymeleaf等）。
-视图渲染返回：视图渲染引擎根据数据模型渲染视图，并将生成的HTML响应返回给客户端
-SpringMVC还支持返回JSON数据响应，用于构建RESTfulWeb服务，因此上述视图解析部分，如果是JSON响应，则SpringMVC会将对象序列化为JSON，后续返回给客户端。
-
-## Springboot是如何实现自动配置的
-SpringBoot的自动配置是通过@EnableAutoConfiguration注解实现，这个注解包含
-@Import（{AutoConfigurationImportSelector.class}）注解，导入的这个类会去扫描classpath下所有的META-
-INF/spring.factories中的文件，根据文件中指定的配置类加载相应的Bean的自动配置。
-
-这些 Bean 通常会使用@ConditionalonClass、@ConditionalonMissingBean、@ConditionalonProperty 等条件注解。来控制
-自动配置的加载条件，例如仅在类路径中存在某个类时，才加载某些配置。
-
-## SpringBoot的启动流程是怎么样的？
-1. 启动main方法
-应用从main（）方法启动，并通过SpringApplication.run（）引导应用启动。
-2. 创建SpringApplication
-应用会创建 SpringApplication对象，推断应用类型、设置初始化器、设置启动监听器、确定主应用类。
-3. 准备环境（ConfigurableEnvironment)
-SpringBoot在启动过程中准备应用环境，加载配置文件、系统环境变量以及命令行参数。
-4. 创建并刷新ApplicationContext
-创建应用上下文，加载配置类和自动配置类，注册Bean并执行依赖注入等初始化操作。
-5. 在刷新上下文时启动嵌入式Web服务器
-对于Web应用，SpringBoot会自动启动嵌入式Web容器（如Tomcat），并注册相关的Servlet和Filter。
-6. 发布应用已启动事件
-对应监听stated事件逻辑会被触发。
-7. 执行CommandLineRunner和ApplicationRunner
-在应用启动完成后，执行实现了CommandLineRuner 和 ApplicationRunner 接口的初始化逻辑。
-8. 发布ready事件、应用启动完成
-触发ApplicationReadyEvent，应用进入运行状态，处理业务请求或任务
-
+## AOP的五种通知类型都包含什么
+1. @Before（前置通知）：方法执行前执行。
+2. @AfterReturning（返回后通知）：方法成功返回结果后执行。
+3. @AfterThrowing（异常通知）：方法抛出异常后执行。
+4. @After（后置通知）：无论成功还是失败，最后都会执行（类似 finally 块）。
+5. @Around（环绕通知）：最强大。它包围了目标方法，你可以在里面决定是否执行目标方法，甚至修改返回值。
 
 ## Spring的AOP在什么场景下会失效
-私有方法调用
-静态方法调用
-final方法调用
-类内部自调用
+Spring AOP失效的原因，一般是因为“绕过了代理对象”或者“方法修饰符和类型限制”
+1. 绕过代理对象
+一般是因为类内部自调用导致的。在同一个类的内部，方法A调用方法B，方法A没有注解，方法B又AOP注解。代码直接走了目标对象的原生方法，绕过了代理类生成的AOP逻辑。
+解决方法：
+- 在类中注入它自身的代理对象，然后通过代理对象来调用方法。但是这样会导致循环依赖。
+- 使用AopContext.currentProxy()获取当前线程绑定的代理对象，需要开启expose-proxy=true。
+- 方法重构，把B方法拆分到一个单独的Service类中，然后把新的Service类注入到方法A所在的类里面。这种方式比较推荐。
+2. 代理机制本身的限制
+- 方法不是public的。JDK动态代理是基于接口实现的，只能代理接口中生命的方法，也就是说方法都要是public的。CGLIB代理是通过继承和重写复来的方法来实现的代理机制。
+private方法在子类里面不可见，所以不能被重写。protected和default方法虽然可以被子类重写，但是Spring AOP为了统一，默认也只拦截public方法。
+- 方法或类是 final。CGLIB 是通过生成子类来实现代理的。final 类不能被继承，final 方法不能被重写。Spring Boot 2.x+ 默认倾向于 CGLIB。
+- 方法是static。静态方法属于类，不属于实例。而 AOP 代理的是实例对象。
+- 对象不受Spring管理，在代码中手动 new 一个对象，而不是通过 Spring 容器注入
+- 切点表达式写错了，导致没有正确的匹配到想要增强的方法。
+
+## Spring事务失效可能是哪些原因
+Spring中的事务是通过AOP实现的，除了AOP的失效场景以外，事务还有自己的场景
+1. 异常被catch捕获
+> 事务切面需要捕获到异常才会执行回滚。如果你自己在业务代码里把异常 catch 住了且没抛出，切面会认为方法执行成功，就会提交事务。
+2. 异常类型不匹配
+> 默认情况下事务仅回滚运行时异常和Error，如果抛出的是受检异常，默认是不回滚的。例如IOException。可以通过显式指定回滚的异常类型来修改。@Transactional(rollbackFor = Exception.class)
+3. 事务中用了多线程
+> Spring 的事务管理是基于 ThreadLocal 的。数据库连接时绑定在当前线程上的，如果在事务方法中开启了新线程，新线程时拿不到原线程的事务连接的。如果必须要这么用，可以考虑使用手动编程的方式开启事务。
+4. 事务的传播属性配置错误。
+5. 数据库引擎不支持。
+6. 还有一个就是需要手动配置开启事务。这个问题在SpringBoot中已经自动开启了，但是在SpringMVC需要手动开启。
+
+## TTL能用来解决多线程导致事务失败的问题吗
+从技术上，TTL 可以把 Spring 的数据库连接（Connection）传递给子线程，但是不建议这样用，多线程复用同一个连接会导致并发冲突。而且主线程和子线程的生命周期不一致。
+很容易出现主线程已经 commit 关闭连接，子线程还在执行导致的报错。
+
+## Spring的事务传播机制有哪些
+Spring的事务规定了7种事务的传播行为，默认的传播机制是REQUIRED。每个事务都可以单独配置自己的传播机制。
+1. 支持当前事务
+- required：如果不存在事务则开启一个事务，如果存在事务则加入之前的事务，总是只有一个事务在执行
+- supports：有事务则加入事务，没有事务则普通执行
+- mandatory：强制有事务，没有事务则报异常
+2. 不支持当前事务
+- requires_new：每次执行新开一个事务，如果当前存在事务，则把当前事务挂起
+- not_supported：以非事务方式运行。如果当前存在事务，则把当前事务挂起。
+3. 寄生和对立
+- never：以非事务方式运行。如果当前存在事务，则抛出异常。
+- nested：嵌套事务，如果当前存在事务，则在嵌套事务内执行，就是创建一个保存点，嵌套事务回滚不影响父事务，反之父事务影响嵌套事务。如果没有事务，就创建一个事务。
+
+## @Component 和 @Bean 的区别
+1. 位置不同：@Component 注解作用于类，而@Bean注解作用于方法。
+2. 场景不同：我门自己开发的类，使用@Component，配置组件扫描。当我们引用第三方库中的类需要装配到 Spring容器时，则只能通过 @Bean来实现。
+
+
+## Bean 的作用域有哪些
+1. singleton : IoC 容器中只有唯一的 bean 实例。Spring 中的 bean 默认都是单例的，是对单例设计模式的应用。
+2. prototype : 每次获取都会创建一个新的 bean 实例。也就是说，连续 getBean() 两次，得到的是不同的 Bean 实例。
+3. request : 每一次 HTTP 请求都会产生一个新的 bean，该 bean 仅在当前 HTTP request 内有效。
+4. session : 每一个 HTTP Session 会产生一个新的 bean，只要用户不退出，这个bean就一直存在。
+
+## Spring中拦截器和过滤器的区别
+1. 规范不同：Filter 是基于 Servlet 规范的，依赖 Web 容器；而 Interceptor 是 Spring 框架特有的，依赖 Spring 上下文。
+2. 执行顺序不同：Request -> Filter (过滤器) -> DispatcherServlet -> Interceptor (拦截器)-> Aspect (AOP) -> Controller
+3. 核心区别：Filter 只能拿到原始的 HTTP 请求，不知道由哪个 Bean 处理。而Interceptor 可以通过 Handler 参数拿到目标 Controller 的方法信息（反射），比如方法上的注解，这在做细粒度的权限控制时非常有用。
+4. 场景建议：
+- Filter适合做一些与 Spring 业务逻辑无关的、底层的 HTTP 处理。比如字符编码设置，跨域处理，防XSS、SQL注入
+- Interceptor适合做一些和业务逻辑比较紧密相关的处理。比如登录认证、权限认证。
+
+## BeanFactory和FactoryBean的关系
+BeanFactory 是 Spring 的核心容器，它是一个工厂，负责管理容器中所有Bean的生命周期。
+FactoryBean 是一个特殊的接口，它本质上是一个 Bean。通过实现这个接口，可以在运行时通过getObject()方法动态控制Bean的实例化逻辑。主要用来进行复杂类的创建，或者创建目标接口或者类的动态代理
+
+
+## Spring MVC的核心流程
+1. 接收请求：用户发送 HTTP 请求，请求首先到达前端控制器DispatcherServlet，它负责统一分发请求
+2. HandlerMapping：DispatcherServlet通过HandlerMapping查询到URI对应的Handler，也就是Controller，并生成一个执行链条，包含Handler本身和一些拦截器，然后返回给DispatcherServlet
+3. HandlerAdapter：DispatcherServlet 拿到了 Handler，但它不会直接调用，而是通过HandlerAdapter来进行处理。
+4. 执行逻辑：HandlerAdapter 经过适配，调用真正的 Controller中的方法执行业务逻辑，并返回ModelAndView
+5. 解析渲染视图：DispatcherServlet 调用 ViewResolver 解析视图，最后渲染并返回。
+6. 但是，现在的项目通常使用 @ResponseBody，这种情况下 Controller 直接返回数据，通过 HttpMessageConverter 转成 JSON 响应给前端，就不走视图解析器那一套了。”
+
+## Spring, Spring MVC, SpringBoot是什么关系
+- Spring Framework 是核心容器，提供了 IoC 和 AOP，是所有功能的基础。
+- Spring MVC 是 Spring 生态下的一个子模块，专门用来进行 Web 开发，基于 Servlet API 处理 HTTP 请求。是运行在 Spring 容器之上的。
+- Spring Boot 是一个脚手架。是为了简化 Spring 应用的配置和部署。Spring Boot = Spring Framework + Spring MVC + 自动配置 + 内嵌容器 (Tomcat)
 
 ## SpringBoot和Spring的区别是什么
 Spring是一个非常强大的企业级Java开发框架，提供了一系列模块来支持不同的应用需求，如依赖注入、面向切面编程、事务管理、Web应用程序开发等。而SpringBoot的出现，主要是起到了简化Spring应用程序的开发和部署，特别是用于构建微服务和快速开发的应用程序。
@@ -203,414 +231,137 @@ Spring是一个非常强大的企业级Java开发框架，提供了一系列模�
 - 内嵌Web服务器：Spring Boot内置了常见的Web服务器（如Tomcat、Jetty），这意味着您可以轻松创建可运行的独立应用程序，而无需外部Web服务器。
 - 约定大于配置：SpringBoot中有很多约定大于配置的思想的体现，通过一种约定的方式，来降低开发人员的配置工作。如他默认读取spring.factories来加载Starter、读取application.properties或application.yml文件来进行属性配置等。
 
-## 为什么不建议直接使用Spring的@Async
-@Async中关于线程池的使用部分在AsyncExecutionInterceptor中，在这个类中有一个getDefaultExecutor方法， 当我们没有做过自定义线程池的时候，就会用SimpleAsyncTaskExecutor这个线程池。
-SimpleAsyncTaskExecutor 并不是真的线程池，它是不会重用线程的，每次调用都会创建一个新的线程，也没有最大线程数设置。并发大的时候会产生严重的性能问题。
-所以，我们应该自定义线程池来配合@Async使用，而不是直接就用默认的。
-```java
-@Configuration
-@EnableAsync
-public class AsyncExecutorConfig {
-    @Bean("registerSuccessExecutor")
-    public Executor caseStartFinishExecutor() {
-
-        ThreadFactory namedThreadFactory = new ThreadFactoryBuilder()
-                .setNameFormat("registerSuccessExecutor-%d").build();
-
-        ExecutorService executorService = new ThreadPoolExecutor(100, 200,
-                0L, TimeUnit.MILLISECONDS,
-                new LinkedBlockingQueue<Runnable>(1024), namedThreadFactory, new ThreadPoolExecutor.AbortPolicy());
-
-        return executorService;
-    }
-
-}
-```
-```java
-@Configuration
-@EnableAsync
-public class AsyncExecutorConfig {
-    @Bean("registerSuccessExecutor")
-    public Executor caseStartFinishExecutor() {
-
-        ThreadFactory namedThreadFactory = new ThreadFactoryBuilder()
-                .setNameFormat("registerSuccessExecutor-%d").build();
-
-        ExecutorService executorService = new ThreadPoolExecutor(100, 200,
-                0L, TimeUnit.MILLISECONDS,
-                new LinkedBlockingQueue<Runnable>(1024), namedThreadFactory, new ThreadPoolExecutor.AbortPolicy());
-
-        return executorService;
-    }
-
-}
-```
-在@Async中指定registerSuccessExecutor即可。这样在后续执行时，就会用到我们自定义的线程池了。
-
-## Spring 中的 Bean 是线程安全的吗？
-Prototype的Bean是线程安全的，无状态的Singleton的Bean是线程安全的。有状态的Singleton的Bean是非线程安全的。
-Spring的Bean是否线程安全，这个要取决于他的作用域。Spring的Bean有多种作用域，其中用的比较多的就是Singleton和Prototype。
-默认情况下，Spring Bean 是单例的（Singleton）。这意味着在整个 Spring 容器中只存在一个 Bean 实例。
-如果将 Bean 的作用域设置为原型的（Prototype） ，那么每次从容器中获取 Bean 时都会创建一个新的实例。对于Prototype这种作用域的Bean，他的Bean 实例不会被多个线程共享，所以不存在线程安全的问题。
-但是对于Singleton的Bean，就可能存在线程安全问题了，但是也不绝对，要看这个Bean中是否有共享变量。
-```java
-@Service
-public class CounterService {
-    private int count = 0;
-
-    public int increment() {
-        return ++count;
-    }
-}
-```
-默认情况下，Spring Bean 是单例的，count字段是一个共享变量，那么如果多个线程同时调用 increment 方法，可能导致计数器的值不正确。那么这段代码就不是线程安全的。
-我们通常把上面这种Bean叫做有状态的Bean，有状态的Bean就是非线程安全的，我们需要自己来考虑他的线程安全性问题。
-那如果一个Singleton的Bean中是无状态的，即没有成员变量，或者成员变量只读不写，那么他就是个线程安全的。
-
-Spring 框架中的 Bean 是否线程安全，取决于其作用域和状态。
-几乎所有场景的 Bean 作用域都是使用默认的singleton ，重点关注 singleton 作用域即可。prototype 作用域下，每次获取都会创建一个新的 bean 实例，不存在资源竞争问题，所以不存在线程安全问题。
-singleton 作用域下，IoC 容器中只有唯一的 bean 实例，可能会存在资源竞争问题（取决于 Bean 是否有状态）。如果这个 bean 是有状态的话，那就存在线程安全问题（有状态 Bean 是指包含可变的成员变量的对象）。
-
-
-## Spring中如何实现多环境配置
-我们平常在开发的时候，会有多套环境，开发环境、测试环境、预发布环境以及生产环境，不同的环境中应用的配置可能不太一样。那么在如何利用Spring来管理这些配置呢？
-1. 定义 Profiles：在配置类或配置文件中定义不同的 Profiles，例如使用 @Profile(“dev”) 在 Java 配置类上。
-2. 激活 Profile：可以通过多种方式激活 Profile，如设置环境变量、JVM 参数、Web 应用的上下文参数或在 application.properties 文件中使用 spring.profiles.active 属性。
-
-## Spring在业务中常见的使用方式
-1. Spring IoC 可以通过 @Autowired 或 @Resource 自动注入所有策略实现类，然后通过 Map<String, Strategy> 选择使用。
-```java
-public interface PaymentStrategy {
-    void pay();
-}
-
-@Component("alipay")
-public class AliPayStrategy implements PaymentStrategy {
-    @Override
-    public void pay() {
-        System.out.println("支付宝支付");
-    }
-}
-
-@Component("wechat")
-public class WechatPayStrategy implements PaymentStrategy {
-    @Override
-    public void pay() {
-        System.out.println("微信支付");
-    }
-}
-
-@Service
-public class PaymentService {
-    @Autowired
-    private Map<String, PaymentStrategy> paymentStrategies;
-
-    public void pay(String type) {
-        paymentStrategies.get(type).pay();
-    }
-}
-```
-通过 IoC 容器自动管理和注入策略类，避免了 if-else 逻辑，提升可扩展性。
-2. 通过AOP实现拦截
-- 参数校验
-```java
-@Target({ ElementType.METHOD, ElementType.FIELD})
-@Retention(RetentionPolicy.RUNTIME)
-public @interface ParamsCheck {
-    boolean ignore() default false;
-}
-
-@Aspect
-@Component
-public class ValidateAspect {
-
-    @Around("@annotation(com.hollis.annotation.ParamCheck)")
-    public void ParamCheckAround(JoinPoint joinPoint) throws Throwable {
-        // 判断是否需要校验
-        MethodSignature signature = (MethodSignature) joinPoint.getSignature();
-        Method method = signature.getMethod();
-        ParamsCheck paramsCheckAnnotation = method.getAnnotation(ParamsCheck.class);
-        if (paramsCheckAnnotation != null && paramsCheckAnnotation.ignore()) {
-            return joinPoint.proceed();
-        }
-        Object[] objects = joinPoint.getArgs();
-        for (Object arg : objects) {
-            if (arg == null) {
-                break;
-            }
-           // 校验参数，失败抛出异常
-        }
-    }
-}
-```
-- 日志打印
-```java
-@Aspect
-@Component
-public class LogAspect {
-    @Around("@annotation(org.springframework.web.bind.annotation.GetMapping)")
-    public Object logExecution(ProceedingJoinPoint joinPoint) throws Throwable {
-        long start = System.currentTimeMillis();
-        Object result = joinPoint.proceed();
-        long end = System.currentTimeMillis();
-        System.out.println("方法 " + joinPoint.getSignature() + " 执行耗时: " + (end - start) + "ms");
-        return result;
-    }
-}
-```
-- 通过Event异步解耦
-```java
-// 定义事件
-public class OrderCreatedEvent extends ApplicationEvent {
-    public OrderCreatedEvent(Object source) {
-        super(source);
-    }
-}
-
-// 发布事件
-@Service
-public class OrderService {
-    @Autowired
-    private ApplicationEventPublisher publisher;
-
-    public void createOrder() {
-        System.out.println("订单创建成功");
-        publisher.publishEvent(new OrderCreatedEvent(this));
-    }
-}
-
-// 监听事件
-@Component
-public class NotificationListener {
-    @EventListener
-    @Async
-    public void onOrderCreated(OrderCreatedEvent event) {
-        System.out.println("发送通知：订单已创建");
-    }
-}
-
-```
-- 通过Spring管理事务
-```java
-@Component
-public class TransactBean {
-
-    @Autowired
-    private TransactionTemplate transactionTemplate;
-
-    public void test() {
-        transactionTemplate.execute((status) -> {
-            // doTransaction
-            return null;
-        });
-    }
-}
-```
-
-## 在Spring中如何使用Spring Event做事件驱动
-1. 事件（Event）：事件是一个普通的Java对象，用于封装关于事件发生的信息。通常，事件类会包含一些数据字段，以便监听器能够获取事件的相关信息。
-2. 事件发布者（Event Publisher）：事件发布者是负责触发事件并通知所有注册的监听器的组件。
-3. 事件监听器（Event Listener）：事件监听器是负责响应特定类型事件的组件。它们实现了一个接口或者使用注解来标识自己是一个事件监听器，并定义了在事件发生时需要执行的逻辑。
-假设我们在用户注册成功之后，需要发送一条欢迎短信，那么就可以通过事件来实现。
-- 首先定义一个Event，需要继承ApplicationEvent类。
-```java
-public class RegisterSuccessEvent extends ApplicationEvent {
-
-    public RegisterSuccessEvent(RegisterInfo registerInfo) {
-        super(registerInfo);
-    }
-}
-```
-- 然后再定义一个事件的监听者：
-```java
-/**
- * 案件中心内部事件监听器
- *
- * @author Hollis
- */
-@Component
-public class RegisterEventListener {
-
-    @EventListener(RegisterSuccessEvent.class)
-    //@Async
-    public void onApplicationEvent(RegisterSuccessEvent event) {
-        RegisterInfo registerInfo = (RegisterInfo) event.getSource();
-
-        //执行发送欢迎短信的逻辑
-    }
-}
-```
-以上这个监听器，在监听到一个RegisterSuccessEvent事件被发出来之后，会调用onApplicationEvent方法，我们就可以在这个方法中实现我们的发送欢迎短信的业务逻辑。
-有了监听者，那么发送者也需要定义：
-```java
-@Service
-public class RegisterService{
-
-  @Autowired
-  protected ApplicationContext applicationContext;
-
-	public RegisterResponse register(RegisterInfo registerInfo){
-
-		//用户注册核心代码
-
-  	//发送一个注册完成的事件
-    applicationContext.publishEvent(new RegisterSuccessEvent(registerInfo));
-
-  }
-
-}
-
-```
-默认情况下，Spring Event的调用时同步调用的。如果想要实现异步调用，也是支持的，最简单的方式就是借助@Async 注解，但是，一般来说不建议大家直接用@Async，最好是自定义线程池来实现异步
-
-
-
-### 说说对 Spring 中事件机制的理解
-Spring 的事件机制是一种基于观察者模式设计的解耦通信方式，允许组件在特定动作发生时通过事件传递信息，而不必直接依赖彼此。开发者可以自定义继承 ApplicationEvent 的事件类，由事件发布者通过 ApplicationEventPublisher 触发事件，而监听者通过实现 ApplicationListener 接口或使用 @EventListener 注解来捕获并处理事件。这种机制默认以同步方式运行，但结合 @Async 或自定义线程池可支持异步处理，提升系统响应能力。例如，用户注册成功后发布事件，由监听器异步发送邮件或初始化数据，避免主流程阻塞。
-
-## 如何根据配置动态生成Spring的Bean
-1. 基于条件的 Bean 注册
-Spring提供了@Conditional（或者@CondationOnProperties）注解，允许你在满足特定条件时才创建Bean。你可以定义自己的条件，这些条件实现了Condition接口。
-```java
-public class MyCondition implements Condition {
-    @Override
-    public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-        return context.getEnvironment().getProperty("my.condition.enabled", Boolean.class, false);
-    }
-}
-
-@Configuration
-public class MyConfiguration {
-    @Bean
-    @Conditional(MyCondition.class)
-    public MyBean myBean() {
-        return new MyBean();
-    }
-}
-```
-my.condition.enabled可以通过配置文件或者配置中心进行配置，然后当my.condition.enabled属性为true时，MyBean才会被创建。
-2. 使用@ConfigurationProperties
-@ConfigurationProperties注解可以将配置文件中的属性绑定到Bean的属性上，然后就可以基于他做动态配置了。
-```java
-@ConfigurationProperties(prefix = "app.datasource")
-public class DataSourceProperties {
-    private String url;
-    private String username;
-    private String password;
-    // 省略getters和setters
-}
-
-@Configuration
-@EnableConfigurationProperties(DataSourceProperties.class)
-public class DataSourceConfig {
-    @Autowired
-    private DataSourceProperties properties;
-
-    @Bean
-    public DataSource dataSource() {
-        BasicDataSource dataSource = new BasicDataSource();
-        dataSource.setUrl(properties.getUrl());
-        dataSource.setUsername(properties.getUsername());
-        dataSource.setPassword(properties.getPassword());
-        return dataSource;
-    }
-}
-```
-3. 编程式Bean注册
-我们还可以通过实现BeanDefinitionRegistryPostProcessor接口来编程式地注册Bean。
-```java
-public class DynamicBeanRegistrar implements BeanDefinitionRegistryPostProcessor {
-    @Override
-    public void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) throws BeansException {
-        if (满足某个条件) {
-            GenericBeanDefinition beanDefinition = new GenericBeanDefinition();
-            beanDefinition.setBeanClass(MyDynamicBean.class);
-            registry.registerBeanDefinition("myDynamicBean", beanDefinition);
-        }
-    }
-
-    @Override
-    public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) throws BeansException {
-        // 通常不需要在这个方法中实现任何逻辑
-    }
-}
-```
-4. 使用@Profile
-@Profile注解允许根据活动的Spring Profiles来创建Bean。一般是用于区分开发、测试和生产环境的。
-```java
-@Configuration
-public class ProfileConfig {
-    @Bean
-    @Profile("dev")
-    public DataSource devDataSource() {
-        return new EmbeddedDatabaseBuilder().setType(EmbeddedDatabaseType.H2).build();
-    }
-
-    @Bean
-    @Profile("prod")
-    public DataSource prodDataSource() {
-        // 返回生产环境的DataSource实例
-    }
-}
-```
-
-## SpringBoot和传统的双亲委派有什么不一样吗
-1. Spring Boot 打破了传统的双亲委派模型，采用 自定义的 LaunchedURLClassLoader 进行类加载，主要为了支持 “Fat JAR”（可执行 JAR） 的运行。
-2. 在 Spring Boot 中，使用 Maven 或 Gradle 构建项目时，lib/ 目录中的第三方依赖是以 JAR 形式打包进主 JAR 内部，默认会生成一个包含所有依赖项的 fat jar。
-3. 传统的 Application ClassLoader 只能从 外部 classpath 加载类，无法直接加载 JAR 包内嵌的其他 JAR（fat jar）。 因此 Spring Boot 需要自定义类加载器。
-为了支持 Fat JAR 运行模式，Spring Boot 使用 LaunchedURLClassLoader 替代 AppClassLoader，打破双亲委派机制，核心做法是：
-- 先加载 BOOT-INF/classes 目录下的应用类（优先于 JDK 类）。
-- 再加载 BOOT-INF/lib/ 目录下的依赖 JAR（传统 AppClassLoader 无法加载嵌套 JAR）。
-- 最后才交给父类加载器（即 JDK 提供的 AppClassLoader）。
-4. 也就是说Spring Boot 先尝试加载自身的类和依赖 JAR，找不到才交给父类加载器，从而打破双亲委派。
-
-## Spring, Spring MVC, SpringBoot是什么关系
-Spring 包含了多个功能模块，Spring MVC是其中一个模块，专门处理Web请求。Spring Boot 只是简化了配置，如果需要构建 MVC 架构的 Web 程序，还是需要使用 Spring MVC 作为 MVC 框架，只是说 Spring Boot 简化了 Spring MVC 的很多配置，真正做到开箱即用。
-
-## @Component 和 @Bean 的区别
-1. @Component 注解作用于类，而@Bean注解作用于方法。
-2. 当我们引用第三方库中的类需要装配到 Spring容器时，则只能通过 @Bean来实现。
-
-## 为什么Spring 官方推荐构造函数注入
-依赖完整性：确保所有必需依赖在对象创建时就被注入，避免了空指针异常的风险。
-不可变性：有助于创建不可变对象，提高了线程安全性。
-初始化保证：组件在使用前已完全初始化，减少了潜在的错误。
-测试便利性：在单元测试中，可以直接通过构造函数传入模拟的依赖项，而不必依赖 Spring 容器进行注入。
-
-## Bean 的作用域有哪些
-singleton : IoC 容器中只有唯一的 bean 实例。Spring 中的 bean 默认都是单例的，是对单例设计模式的应用。
-prototype : 每次获取都会创建一个新的 bean 实例。也就是说，连续 getBean() 两次，得到的是不同的 Bean 实例。
-request : 每一次 HTTP 请求都会产生一个新的 bean，该 bean 仅在当前 HTTP request 内有效。
-session : 每一个 HTTP Session 会产生一个新的 bean，该 bean 仅在当前 HTTP session 内有效。
-
-
-## Spring中拦截器和过滤器的区别
-1. 过滤器（Filter）是Servlet规范的一部分，其作用范围覆盖整个Web应用，能够处理所有进入Servlet容器的请求，例如修改请求参数、设置字符编码或实现全局安全控制。它的执行时机在请求到达DispatcherServlet之前，因此可以作用于静态资源等非Spring管理的请求。
-2. 拦截器（Interceptor）是Spring MVC框架提供的组件，其实现依赖于HandlerInterceptor接口，通过Spring的配置类注册到拦截器链中。它的核心作用范围集中在Spring管理的控制器（Controller）层，
-3. 能够在请求进入具体Controller方法前（preHandle）、方法执行后视图渲染前（postHandle）以及整个请求完成后（afterCompletion）这三个关键节点插入逻辑。所以拦截器更适合处理与业务紧密相关的操作，例
-4. 如基于会话的权限校验、日志记录或接口性能监控。从执行顺序上看，整体上过滤器的处理会先于拦截器完成。过滤器更偏向底层请求的通用处理，而拦截器则聚焦于Spring MVC流程中的业务逻辑增强。
-
-## Spring Boot的配置优先级
-1. 命令行参数（–key=value）
-2. java系统属性（-Dkey=value）
-3. application.properties
-4. application.yml
 
 ## @PathVariable 和 @RequestParam 的区别
-1. @PathVariable用于获取路径参数 /users/{id} → /users/123
-2. @RequestParam用于获取查询参数。/users?id=123
+1. @PathVariable用于获取URL路径中的参数，需要配合占位符使用。 /users/{id} → /users/123
+2. @RequestParam用于获取URL问好后面的查询参数。/users?id=123
 
-## 介绍一下@SpringBootApplication注解
-@SpringBootApplication是SpringBoot项目的核心注解，通常用于标记应用程序的主类（即包含main方法的类）。它的主要作用是一站式地启用SpringBoot的关键特性，简化项目的初始配置。
-1. @SpringBootConfiguration
-继承自 @Configuration，标记当前类为配置类，允许通过 @Bean 注解定义和注册 Bean。
-2. @EnableAutoConfiguration
-启用 Spring Boot 的自动配置机制。根据项目依赖中META-INF/下后缀为.imports 文件加载预定义的配置类，结合条件注解（如 @ConditionalOnClass）自动配置 Spring 应用所需的 Bean。
-3. @ComponentScan
-默认扫描当前类所在包及其子包下的组件，并将它们注册为 Spring Bean。
+## Spring常用的注解
+1. Bean定义和注册的
+@Controller、@RestController=@Controller + @ResponseBody、@Service、@Repository、@Component、@Configuration
+2. 依赖注入
+@Autowired、@Qualifier、@Resource、@Value
+3. Web开发
+@RequestMapping、@GetMapping、@PostMapping、@PutMapping、@DeleteMapping、@RequestBody、@ResponseBody、@PathVariable、@RequestParam
+4. 生命周期与配置
+@Bean、@PostConstruct、@PreDestroy、@Scope
+5. 全局和功能型
+@SpringBootApplication、@Transactional、@Aspect、@Before、@After、@Around、@EnableScheduling、@Scheduled
+
+## Spring中如何实现多环境配置
+1. 配置文件层面：通常使用 application-{profile}.yml 的命名方式，比如 application-dev.yml、application-prod.yml来隔离不同环境的配置。在启动的时候，可以通过命令行参数 --spring.profiles.active=prod来动态指定当前环境。
+2. 代码层面：对于不同环境需要加载不同 Bean 的场景，可以使用 @Profile("dev") 注解来控制 Bean 的条件装配。
+
+## @Primary 和 @Qualifier注解的作用是什么？
+这两个注解都是为了解决 Spring 依赖注入中“当容器中有多个相同类型的 Bean 时，Spring 该注入哪一个”的问题
+1. @Primary是作用在定义Bean的地方（类上或者@Bean方法上），告诉 Spring：“当面临多个选择时，请优先选择我。”
+2. @Qualifier作用在注入 Bean 的地方。告诉Spring：“我指定要名字叫某某某的那个 Bean”。
+3. 如果两个注解同时存在，那么@Qualifier优先级最高。如果两个都不存在，就报错。
+
+## @RequestBody和@ResponseBody注解的作用是什么?
+1. @RequestBody注解用于将HTTP请求体中的内容绑定到方法的参数上，它主要作用在方法的参数上。
+2. @ResponseBody注解用于将方法的返回值直接写入HTTP响应体中，它可以标注在方法或类上。
+   在Spring 4.0之后，可以使用@RestController注解替代@Controller+@ResponseBody的组合
+
+## Spring Boot 的核心注解有哪些？
+Spring Boot 最核心的注解是放在启动类上的 @SpringBootApplication，它其实是一个组合注解，有三个重要的注解构成：
+1. @SpringBootConfiguration：本质上是 @Configuration，声明当前类是一个配置类。
+2. @ComponentScan：默认扫描当前包及其子包下的组件（如 Controller、Service），把它们注册到容器中。
+3. @EnableAutoConfiguration：这是最关键的。它利用 SPI 机制（加载 imports 文件或 spring.factories），结合条件注解（如 @ConditionalOnClass），自动将符合条件的配置类加载到容器中。
+4. 另外，实际开发中我们还常用 @ConfigurationProperties 来读取配置文件并绑定到对象中。
+
+## @SpringBootConfiguration和@Configuration区别
+1. 在功能上两个是完全一致的，都具备 CGLIB 代理功能。
+2. 我们不需要手动写 @SpringBootConfiguration，因为你直接写 @SpringBootApplication 就好了。自己写的配置类，是需要配置@Configuration的
+3. @SpringBootConfiguration 代表这是应用的“根配置”。主要是给Spring Boot 的测试框架用的。
+- 当使用 @SpringBootTest 运行单元测试时，Spring 需要加载 ApplicationContext（容器）。但是容器从哪里启动呢？它需要找到主配置类。
+- Spring Boot 的测试工具会在包层级中向上扫描，直到找到一个标记了 @SpringBootConfiguration 的类，把它作为配置的起点。
+- 如果你用 @SpringBootConfiguration（或 @SpringBootApplication）： 测试框架能自动找到它，测试顺利运行。
+- 如果你只用 @Configuration： 测试框架可能会找不到主配置类，导致报错。
+
+## Spring Boot 是如何实现自动配置的？
+启动类上的 @SpringBootApplication 注解。 它里面包含了一个名为 @EnableAutoConfiguration 的注解。
+它的意思是告诉 Spring Boot，“请开启自动配置功能”。
+它通过 @Import 导入了一个类，叫 AutoConfigurationImportSelector（自动配置导入选择器）。
+这个 Selector 会利用 SPI 机制，去扫描所有 Jar 包下的配置文件（旧版本是 spring.factories，新版本是 imports 文件）。它会将文件里列出的所有自动配置类加载进来作为候选名单。
+这些配置类上都加了 @Conditional 系列注解（比如 @ConditionalOnClass）。 Spring Boot 会判断当前 Classpath 下有没有对应的 Jar 包依赖。只有满足条件的配置类，才会真正被实例化并注册到 Spring 容器中。
+
+
+## @Configuration的作用
+1. @Configuration 的主要作用是声明一个类为配置类，用于替代传统的 XML 配置文件。
+Spring 容器启动时，会优先扫描并加载被 @Configuration 标记的类，根据里面的逻辑初始化 Bean。
+2. 它和普通组件最大的区别在于对‘方法调用’的拦截机制：
+- 如果加上 @Configuration，Spring 会利用 CGLIB 动态代理技术，增强这个类。这被称为 Full 模式。
+>- 在这种模式下，我们在 @Bean 方法之间互相调用，代理对象会拦截方法调用，去容器里检查 Bean 是否已存在。如果存在就直接返回，保证了 Bean 的 单例性（Singleton）。
+- 如果不加 @Configuration（或者只加 @Component），这被称为 Lite 模式。
+>- 此时没有代理增强。如果在方法内部直接调用另一个 @Bean 方法，就会把它仅仅当成一个普通的 Java 方法调用，导致重复创建对象，破坏了 Spring 的单例约束。
+所以，只要涉及配置类内部的 Bean 依赖，就必须使用 @Configuration。
+3. Configuration = @Component + CGLIB 代理（保证单例）。
+
+## 介绍一下@Conditional
+@Conditional的作用是根据满足的条件，动态决定是否将 Bean 注册到容器中。它底层依赖于 Condition 接口的 matches() 方法。Spring 在解析配置类时，会调用这个方法，返回 true 则加载 Bean，false 则跳过。
+它有一些衍生注解
+1. @ConditionalOnClass：判断 classpath 下有没有某个 jar 包
+2. @ConditionalOnMissingBean：判断容器里没有某个 Bean 时才创建
+3. @ConditionalOnProperty：根据配置文件中的属性来决定。
+4. @ConditionalOnBean：判断容器里如果有某个Bean存在的话再加载。比如只有当A存在的时候，再加载B
+
+## 什么是Spring Boot Starters
+Spring Boot Starter 本质上是提供了一组“依赖包集合”。，它的主要作用是简化依赖管理。
+在以前，我们要开发一个 Web 项目，需要手动引入 Spring MVC、Tomcat、Jackson 等很多 jar 包，还容易出现版本冲突。
+现在，我们只需要引入一个 spring-boot-starter-web，它就会利用 Maven 的传递依赖特性，自动把所有相关的、版本兼容的 jar 包都打包拉取进来。
+就像‘开箱即用’的工具包一样，让我们开发者只需要关注业务，而不用花时间在 jar 包的兼容性调试上。
+
+## SpringBoot的启动流程是怎么样的？
+1. 启动main方法
+用从main（）方法启动，并通过SpringApplication.run（）引导应用启动。
+2. 创建SpringApplication对象：应用会创建 SpringApplication对象，推断应用类型，从 spring.factories 或者是 imports 文件中加载初始化器和监听器
+3. 准备环境：读取 application配置文件，加载系统环境变量、命令行参数。
+4. 创建容器：创建ApplicationContext，创建一个空的IOC 容器
+5. 刷新
+- 触发自动配置（加载各种 AutoConfiguration 类）
+- 注册Bean并执行依赖注入等初始化操作。
+- 启动内嵌的web容器，并注册相关的Servlet和Filter。
+6. 发布应用已启动事件: 对应监听stated事件逻辑会被触发。
+7. 查找所有实现了 CommandLineRunner 或 ApplicationRunner 接口的 Bean，执行它们的 run() 方法。
+8. 发布ready事件、应用启动完成: 触发ApplicationReadyEvent，应用进入运行状态，处理业务请求或任务
+
+## Spring Boot 支持哪些嵌入式 Web 容器？默认是哪个？
+1. Spring Boot 主要支持 Tomcat、Jetty、Undertow 三种嵌入式容器。
+2. 默认使用的是 Tomcat，因为它的生态最成熟，稳定性最好。
+3. Jetty: 架构简单，启动快，内存占用小。对 WebSocket (长连接) 支持得非常好。
+4. Undertow: 高并发场景下，为了追求更高的吞吐量，可以考虑使用Undertow。
+
+## application.properties 和 application.yml 有什么区别
+1. 语法结构：properties 是扁平的键值对，写法臃肿；而 yml 是树状结构，利用缩进（空格）表示层级，可读性更高。
+2. 高级功能：yml 天然支持列表（数组）写法，而且支持使用 --- 分隔符在同一个文件中定义多环境配置，这是 properties 做不到的。
+3. 优先级：如果两者同时存在，properties 配置的优先级通常高于 yml（因为加载顺序靠后，会覆盖 yml）。
+4. 在现在的项目中，我更推荐使用 yml。因为它结构清晰，且符合 Kubernetes 等云原生技术的配置规范，是目前的主流选择。
+
+## bootstrap.yml 和 application.yml 有什么区别
+1. bootstrap.yml 是 Spring Cloud 父上下文加载的，先于 application.yml。主要用于 微服务基础设施的引导。比如配置 Nacos，
+因为它必须在主应用启动前，先把远程的配置拉取下来，所以必须早于 application 加载。如果在配置中心中没有配置的话，一些应用程序自身的业务逻辑可以在application中配置。比如数据库连接配置，端口号，这些不常变化，可以放在application中
+2. 如果 application.yml 中的属性和 bootstrap.yml 冲突，默认情况下，application.yml 中的属性会覆盖 bootstrap.yml 中的属性，如果不想被覆盖，需要标记为不可覆盖。
+3. 版本注意事项：在 Spring Cloud 2020 版本以后，默认禁用了 bootstrap，需要额外引入 spring-cloud-starter-bootstrap 依赖才能生效。
+
+## 各种配置的优先级顺序
+1. 命令行参数 > 系统属性或者环境变量 > 远程配置中心 (Nacos/Config) > 本地application.properties > 本地 application.yml > 本地 bootstrap.yml
+2. bootstrap.yml虽然加载得早，但它主要是用来连接远程配置中心的。如果它里面写了业务配置，通常会被后续加载的 application.yml 或远程配置覆盖掉。
+
+## Spring Boot 读取配置文件的几种方式
+1. @Value读取单个简单的配置项
+2. @ConfigurationProperties适合将一组配置批量绑定到一个 Java Bean 上
+3. Environment读取，Spring 所有的配置最后都会汇总到 Environment 对象里。
+4. 如果需要加载不是 application 开头的，自定义 properties 文件，可以使用 @PropertySource 注解指定加载路径，这种方式不支持yml文件
+
 
 ## 如何使用Spring Boot实现全局异常处理
-在 Spring Boot 中，可以通过 @ControllerAdvice 和 @ExceptionHandler 注解实现全局异常处理。
+通过全局异常处理，可以避免在每个方法里都写一遍try-catch。全局异常处理的底层其实就是 Spring AOP，Spring 定义了一个切面，拦截所有 Controller 抛出的异常，然后转交给被 @RestControllerAdvice 标记的类去处理。
+在 Spring Boot 中，可以通过 @RestControllerAdvice 和 @ExceptionHandler 注解实现全局异常处理。
+1. 针对自定义的业务异常（如 BusinessException），返回特定的业务错误码和提示信息。
+2. 针对参数校验异常（MethodArgumentNotValidException），提取校验失败的信息返回给前端。
+3. 最后有一个兜底的 Exception 处理，捕获所有未知的运行时异常，统一返回‘500 系统繁忙’。
+
 ```java
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -631,223 +382,108 @@ public class GlobalExceptionHandler {
 }
 ```
 
+## @ControllerAdvice 和 @RestControllerAdvice 有什么区别？
+1. @ControllerAdvice是Spring MVC 提供的传统注解，默认是跳转页面的，如果你想返回 JSON，需要在每个方法上加 @ResponseBody
+2. @RestControllerAdvice是Spring Boot 提供的组合注解，等同于 @ControllerAdvice + @ResponseBody。在这个类下的所有异常处理方法，默认都直接返回 JSON 数据。
+
+## Spring Boot Actuator 是什么？有什么用？
+它为应用提供了生产级别的监控和管理能力。引入 spring-boot-starter-actuator 依赖后，应用会自动暴露一系列 HTTP 接口。
+1. /health，我们主要用它来配合 K8s 或负载均衡器做健康检查，判断应用是否存活。
+2. /metrics，它提供了 JVM、线程池、数据库连接池等核心指标，可以把它对接到 Prometheus 和 Grafana，实现了可视化的监控报警。
+3. /loggers，查看和修改日志级别。它允许我们在不重启应用的情况下，动态调整线上服务的日志级别。
+4. 当然，因为涉及敏感信息，我们在生产环境中通常会给 Actuator 配置独立端口，并做权限控制，防止信息泄露。”
+
+  
 ## Spring 中如何实现定时任务
 1. 在 Spring Boot 主类或配置类上添加 @EnableScheduling
-2. 使用 @Scheduled注解标记方法，支持 cron、fixedRate、fixedDelay 等参数
+2. 使用 @Scheduled注解标记方法，支持 cron、fixedRate 固定频率、fixedDelay 固定延迟 等参数
+3. Spring 默认的任务调度器是单线程的。如果任务耗时长，会阻塞其他任务。所以通常会配置一个线程池来并行执行任务。
 
-## 什么是Spring Boot Starters
-Spring Boot Starters 是一组便捷的依赖描述符，它们预先打包了常用的库和配置。当我们开发 Spring 应
-用时，只需添加一个 Starter 依赖项，即可自动引入所有必要的库和配置，而无需手动逐一添加和配置相关
-依赖。
 
-这种机制显著简化了开发过程，特别是在处理复杂项目时尤为高效。通过添加一个简单的Starter 依赖，开
-发者可以快速集成所需的功能，避免了手动管理多个依赖的繁琐和潜在错误。这不仅节省了时间，还减少
-了配置错误的风险，从而提升了开发效率。
+## SpringBoot和传统的双亲委派有什么不一样吗
+1. 为了实现 可执行 Jar 包（Fat Jar），它自定义了一个 LaunchedURLClassLoader。是为了解决 JDK 默认的类加载器无法加载 Jar 包内部嵌套的 Jar 包的问题。
+2. 在META-INF/MANIFEST.MF文件中定义了JarLauncher作为启动入口，启动时，JarLauncher 会创建 LaunchedURLClassLoader，这个自定义加载器支持解析特殊的 URL 协议
+（jar:file:...!/），从而能够定位并加载 BOOT-INF/lib 下的嵌套依赖和 BOOT-INF/classes 下的业务代码。
+3. 利用 AppClassLoader 把自己放进内存跑起来。然后创建 LaunchedURLClassLoader 来处理那些复杂的、嵌套的、AppClassLoader 处理不了的 Jar 包依赖。
+遇到 JDK 核心类依然向上委托给 AppClassLoader 及其长辈处理。
+4. 也就是说Spring Boot 先尝试加载自身的类和依赖 JAR，找不到才交给父类加载器，从而打破双亲委派。
 
-## 如何在 Spring Boot 中读取配置信息？
-1. 使用 @Value 注解
-```java
-    // 直接注入配置项，支持默认值（如未配置则使用默认值）
-    @Value("${book.author:defaultAuthor}")
-    private String author;
-```
-2. 使用 @ConfigurationProperties 注解
-```yaml
-# 配置文件 application.yml
-book:
-  name: 三国演义
-  author: 罗贯中
-  price: 30
-  chapters:
-    - 第一章
-    - 第二章
-```
-```java
-@Component
-@ConfigurationProperties(prefix = "book")
-public class BookProperties {
-    private String name;
-    private String author;
-    private int price;
-    private List<String> chapters;
-}
-```
-3. 使用 Environment 接口
-```java
- @Autowired
-    private Environment env;
-    
-    public String getAppInfo() {
-        String appName = env.getProperty("app.name");
-        String maxRetry = env.getProperty("app.max-retry", "defaultRetry");
-    }
-```
+## 可是tomcat不是违背了双亲委派吗？springboot是运行在tomcat上的
+在 Spring Boot 默认的 java -jar（内嵌 Tomcat）模式下： Tomcat 被降级为一个普通的 Java 类库。它不再通过复杂的 WebAppClassLoader 体系去管理应用，
+而是直接由 Spring Boot 的 LaunchedURLClassLoader 统一加载。 在这种情况下，应用只有一个，不需要隔离，所以并没有发生传统 Tomcat 那种破坏双亲委派的行为，整体依然遵循 Spring Boot 的加载逻辑。
+
+## 为什么 Tomcat 要破坏双亲委派？
+1. 版本隔离：一个 Tomcat 跑两个 App，App1 用 Spring 4，App2 用 Spring 5，不能冲突。
+2. 自身安全：Tomcat 自身的类库（catalina.jar）不能被 WebApp 随意覆盖或篡改。
+3. JSP 热部署：Tomcat 修改 JSP 不需要重启，是因为每个 JSP 都有一个独立的类加载器，改了就扔掉旧的换新的。
+
+## 为什么不建议直接使用Spring的@Async
+1. 是因为@Async默认没有使用线程池，它不复用线程，每次都会新建线程。并发大的时候会产生严重的性能问题。所以@Async要配合自定义的线程池来使用。‘
+2. 需要注意的是@Async是通过AOP实现的，如果是A调用B，然后B上面有@Async注解，那么代理失效，会导致异步不起作用。
+
+
+## Spring 中的 Bean 是线程安全的吗？
+Bean是否线程安全，首先要看Bean是单例还是多例的，如果是多例的情况下，每次获取都会创建一个新的 bean 实例，不存在资源竞争问题，所以不存在线程安全问题。
+一般使用Bean都是单例的，那么对象中如果有共享资源的话，可能会存在资源竞争问题，那线程安全的问题，就需要我们代码自己来保证。
+
+## 说说对 Spring 中事件机制的理解
+1. Spring 的事件驱动模型基于观察者模式。它主要由 Event（事件）、Publisher（发布器）、Listener（监听器）组成。
+2. 它的核心价值在于业务解耦。比如用户注册后，需要发邮件、发短信、送积分。如果不用事件，Service 代码会非常臃肿。用了事件，核心业务只需要发布一个 Event，其他辅助业务监听这个 Event 即可。
+3. 使用的时候要注意是：默认是同步执行的。也就是事件发布、和监听的业务逻辑都是一个线程执行的。如果监听逻辑耗时，需要配合 @Async 实现异步解耦
+4. 它仅限于单机 JVM 内部通信，没有持久化，应用重启后，没有处理的事件就丢失了。是用来进行模块级别的结耦的。如果是微服务之间的解耦，还是需要用 MQ。
+
+## 如果用 Spring Event 异步执行，怎么处理事务问题？
+一旦加上 @Async，主线程事务提交了，子线程如果报错，主线程是回滚不了的。所以异步事件通常只用于“非核心、允许失败”的逻辑（如发通知），或者必须在子线程里自己处理重试和补偿。
+
+## TransactionalEventListener 的原理是什么
+它利用了 Spring 的 TransactionSynchronizationManager，在事务的 afterCommit 阶段注册了一个回调钩子。只有当数据库事务真正 commit 成功后，Spring 才会去触发这个事件。
+
+## @EnableConfigurationProperties 的作用是什么
+1. 它的主要作用是使使用了 @ConfigurationProperties 注解的类生效，并将它们注册为 Spring Bean
+2. 虽然我们可以直接在属性类上加 @Component 来让 Spring 扫描，这样就不需要配置这个注解了。但 @EnableConfigurationProperties 提供了更好的解耦性。
+3. 在开发 自定义 Starter 或者整合 第三方库 时，我们无法修改源码添加 @Component，这时必须使用 @EnableConfigurationProperties 在配置类中显式激活并注册这些属性类。
 
 ## ApplicationContext是什么
-ApplicationContext是Spring框架的核心容器接口，它作为高级容器不仅继承了BeanFactory的基础功能来管理和配置Bean，还扩展了众多企业级特性。它整合了资源加载、国际化支持、事件发布与监听机制，同时支持AOP、事务管理等高级功能。
+ApplicationContext 是Spring 上下文，是 Spring 的核心容器接口，继承了BeanFactory的基础功能来管理和配置Bean，它整合了资源加载、国际化支持、事件发布与监听机制，同时支持AOP、事务管理等高级功能。
 
 ## Spring Boot 如何做请求参数校验
-1. 验证请求体
-- 在DTO类上使用校验注解
-```java
-public class UserDTO {
-    @Size(min = 2, max = 20, message = "用户名长度必须在2-20之间")
-    private String username;
-}
-```
-- 在 Controller 中使用 @Valid 注解触发校验（@Validated也行）
-```java
-@PostMapping("/users")
-public ResponseEntity<?> createUser(@RequestBody @Valid UserDTO userDTO) {
-    // 业务逻辑
-    return ResponseEntity.ok("用户创建成功");
-}
-```
-2. 验证请求参数
-直接在方法参数上使用校验注解：需要在 Controller 类上添加 @Validated 注解，只能在类上添加这个才有用
-```java
-@GetMapping("/users/{id}")
-public ResponseEntity<?> getUserById(@PathVariable @Min(1) Long id) {
-    // 业务逻辑
-    return ResponseEntity.ok(...);
-}
-```
-```java
-@RestController
-@Validated
-public class UserController {
-    // ...
-}
-```
-3. 分组校验
-```java
-public class UserDTO {
-    @NotBlank(message = "用户名不能为空", groups = {CreateGroup.class, UpdateGroup.class})
-    private String username;
+用的是Hibernate Validator。需要引入starter
+1. 对于DTO的校验，在 DTO 类的字段上添加 @NotBlank、@Size 等约束注解。如果有嵌套对象，还需要在字段上加 @Valid。在 Controller 方法参数前加上 @Validated 注解。
+2. 对于 GET 请求校验 @RequestParam 或 @PathVariable，可以在参数前加注解。需要注意的是这种情况必须在 Controller 类级别加上 @Validated 注解
+3. 针对‘新增’和‘修改’共用 DTO 但规则不同的情况，我们会自定义空的 Java 接口（如 Create, Update）作为分组标识。为了避免在 Controller 里重复写 Default 组，我们会让自定义接口继承 Default 接口，这样在 Controller 里只要指定 @Validated(Update.class)，就能同时覆盖特有规则和基础规则。
+5. 为了给前端返回统一的 JSON 格式，我们需要定义全局异常处理器。而且对DTO校验失败和对单参数校验失败的异常是不一样的，要分别处理。
 
-    @Email(message = "邮箱格式不正确", groups = CreateGroup.class) // 仅创建时需要校验邮箱
-    private String email;
-
-    @NotNull(message = "ID不能为空", groups = UpdateGroup.class)  // 仅更新时需要校验ID
-    private Long id;
-
-    // Getter 和 Setter
-}
-```
-```java
-@PostMapping("/users")
-public ResponseEntity<?> createUser(@RequestBody @Validated(CreateGroup.class) UserDTO userDTO) {
-    return ResponseEntity.ok("创建用户校验通过");
-}
-```
-
-## @Primary 和 @Qualifier注解的作用是什么？
-1. @Primary标记某个Bean为“默认首选”的候选对象。当存在多个相同类型的Bean时，Spring会优先选择带有@Primary注解的Bean进行注入。
-2. @Qualifier通过显式指定 Bean 的名称或标识符来解决多个同类型 Bean 的冲突。
-
-## @RequestBody和@ResponseBody注解的作用是什么?
-1. @RequestBody注解用于将HTTP请求体中的内容绑定到方法的参数上，它主要作用在方法的参数上。
-2. @ResponseBody注解用于将方法的返回值直接写入HTTP响应体中，它可以标注在方法或类上。
-在Spring 4.0之后，可以使用@RestController注解替代@Controller+@ResponseBody的组合
-
-## @Configuration注解
-@Configuration 注解用于标识一个类为配置类。
-@Configuration 注解告诉Spring容器，这个类包含一个或多个用 @Bean 注解标记的方法，这些方法将返回由Spring管理的Bean实例。
-```java
-@Configuration
-public class AppConfig {
-
-    @Bean
-    public MyService myService() {
-        return new MyServiceImpl();
-    }
-
-    @Bean
-    public MyRepository myRepository() {
-        return new MyRepositoryImpl();
-    }
-}
-```
-
-## @AutoConfiguration注解
-@AutoConfiguration 注解用于标识一个类为自动配置类。
-这个注解一般是在被引入的jar包中用的，比如我们想引一个starter组件，想在引入的时候spring就能自动注入相关的bean对象
-在被引入的jar包中，就需要@AutoConfiguration 注解，并在resources下的META-INF/spring下的org.springframework.boot.autoconfigure.AutoConfiguration.imports（spring boot 2.7版本引入，以前是META-INF/spring.factories）文件中写入要自动配置的类的全类名
-
-实际上，对于手动配置来说，不加@Configuration不会影响@Bean的操作
-对于自动配置来说，不加@AutoConfiguration和@Bean，只要在imports文件中写了全类名，也不影响bean的注入
+## 如果校验参数和DTO同时存在，在Controller类上加了校验注解，那DTO前面还需要加吗？
+需要加。如果你只在类上加，不在参数前加，Spring 会把DTO 当作一个普通对象传进来。不会校验的。
+- 类上的 @Validated是基于AOP实现的，主要责拦截方法参数本身的校验，不会去DTO内部检查字段。
+- 参数前的 @Validated是告诉 Spring MVC 的参数解析器在把JSON转成对象的时候，要把对象里面的字段也都检查一遍
 
 ## @Import 注解
-1.  一般用于导入哪些类
-- 配置类（通常是用@Configuration注解标记的类）
-- 组件类（用@Component、@Service、@Repository等注解标记的类）
-- 导入自定义的ImportSelector或ImportBeanDefinitionRegistrar实现
-2. 使用场景
-- 如果要注册的bean对象来自于第三方（不是自定义的），是无法用 @Component 及衍生注解声明bean的，可以用@Import 注解导入配置类
-- 在大型项目中，通常会将配置分散到多个模块中。@Import注解可以帮助你将这些模块化的配置类集中到一个主配置类中。意思就是模块A中需要的配置类可能是由模块B实现的，这个时候模块A的启动类是扫描不到B的配置类的，可以用@Import注解导入进A模块
-3. 基本使用
-```java
-@Configuration
-public class DatabaseConfig {
-    @Bean
-    public DataSource dataSource() {
-        // 配置数据源
-        return new DataSource();
-    }
-}
-
-@Configuration
-@Import(DatabaseConfig.class)
-public class AppConfig {
-    // 其他配置
-}
-```
-```java
-@Configuration
-@Import({DatabaseConfig.class, SecurityConfig.class, UserService.class})
-public class AppConfig {
-    // 其他配置
-}
-```
-ImportSelector 接口
-```java
-import org.springframework.context.annotation.ImportSelector;
-import org.springframework.core.type.AnnotationMetadata;
-
-public class MyImportSelector implements ImportSelector {
-
-    @Override
-    public String[] selectImports(AnnotationMetadata importingClassMetadata) {
-        // 根据条件动态选择要导入的配置类
-        if (someCondition) {
-            return new String[]{"com.example.ConfigA"};
-        } else {
-            return new String[]{"com.example.ConfigB"};
-        }
-    }
+@Import 是 Spring 提供的一种显式注册 Bean 的方式。相比于 @ComponentScan 的自动扫描，它更加精准和灵活。它主要有三种用法：
+1. 直接导入类：直接把某个类注册为 Bean，不需要该类上有 @Component 注解。如果要注册的bean对象来自于第三方，可以用Import注解导入
+2. 配合ImportSelector决定导入的类，如果想要根据条件决定导入A还是导入B，可以实现ImportSelector接口，重写 selectImports 方法，返回一个 字符串数组（类全名）
+Spring Boot 的 @EnableAutoConfiguration 底层就是 @Import(AutoConfigurationImportSelector.class)。它根据 classpath 下的 jar 包，动态计算出需要导入哪些配置类。
+3. 前两种方式是 Spring 帮我们 new 对象，而这种方式是 你自己造Bean并注册到容器中，你可以控制 Bean 的属性、作用域等所有细节。像 MyBatis 的 @MapperScan 就是用它来扫描接口并生成代理 Bean 的。
 
 
-}
-```
-```java
-import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Import;
+## 为什么Spring中的对象叫bean，而不叫对象
+bean也是对象，但是在 Spring 中，Bean 特指那些由 Spring IoC 容器管理的对象。 它们和普通的 new 出来的对象不同，它们经过了完整的 Spring 生命周期
+，并且具备了 Spring 赋予的依赖注入、AOP 增强等特性。 所以，叫 Bean 是为了强调它 ‘受管组件’ 的特殊身份。”
 
-@Configuration
-@Import(MyImportSelector.class)
-public class AppConfig {
-}
-```
-Spring 在解析和加载 @Configuration 类时，会检测到 @Import 注解，并调用与之关联的 ImportSelector 实现类。在这个过程中，Spring 会将当前 @Configuration 类的元数据封装成 AnnotationMetadata 对象，并传递给 ImportSelector 的 selectImports 方法。
 
-## 自动配置原理
-在主启动类上添加了@SpringBootApplication注解,这个注解组合了@EnableAutoConfiguration注解，@EnableAutoConfiguration注解又组合了@Import注解,导入了AutoConfigurationImportSelector类，实现selectImports方法,这个方法经过层层调用,最终会读取META-INF目录下的后缀名为imports的文件,boot2.7以前的版本,读取的是spring.factories文件,读取到全类名了之后,会解析注册条件,也就是@Conditional及其衍生注解,把满足注册条件的Bean对象自动注入到IOC容器中。
+## Spring中用到了哪些设计模式
+单例模式：Spring 的Bean 默认是单例模式，通过Spring 容器管理Bean的生命周期，保证每个Bean只被创建一次，并在整个应用程序中重用。
+工厂模式：Spring使用工厂模式通过BeanFactory和ApplicationContext创建并管理Bean对象。
+代理模式：SpringAOP基于动态代理技术，使用代理模式实现切面编程，提供了对AOP编程的支持。
+观察者模式：Spring中的事件机制基于观察者模式
+模板方法模式：Spring中的JdbcTemplate使用了模板方法模式，将一些固定的流程封装在父类中，子类只需实现一些抽象方法即可。
+策略模式：Spring中的HandlerInterceptor和HandlerExecutionChain使用了策略模式，允许开发者自定义处理器拦截器，按照一定顺序执行。
+责任链模式：Spring中的过滤器和拦截器使用了责任链模式，多个过滤器和拦截器按照一定顺序执行，每个过滤器和拦截器可以拦并做出相应的处理
 
 ## 如何自定义starter
 使用@AutoConfiguration和@Bean定义要自动配置的类和bean
 在META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports中写上自动配置类的全类名
 打包发布，在其他项目中引入即可
 
-## SpringBoot中为何不推荐@Autowired注入
-
-## Spring MVC的核心流程
+## springboot默认是多少个线程
+一个 springboot 默认 tomcat 支持 200 个线程
